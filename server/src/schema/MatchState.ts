@@ -32,6 +32,8 @@ export const UnitState = schema(
     shield: t.number().default(0),
     dead: t.boolean().default(false),
     statuses: t.array(StatusState),
+    /** Collision radius in world px (T1.1). */
+    radius: t.number().default(0),
   },
   'UnitState',
 );
@@ -61,6 +63,8 @@ export const HeroState = UnitState.extend(
     lastInputSeq: t.uint32().default(0),
     connected: t.boolean().default(true),
     isBot: t.boolean().default(false),
+    /** Current move speed px/s (T1.1, used by client prediction). */
+    moveSpeed: t.number().default(0),
   },
   'HeroState',
 );
@@ -100,6 +104,8 @@ export const MatchState = schema(
     /** Keyed by unit id. */
     units: t.map(UnitState),
     zones: t.map(ZoneState),
+    /** MapDef.id of the map in play (T1.1); the client resolves it for prediction. */
+    mapId: t.string().default(''),
   },
   'MatchState',
 );

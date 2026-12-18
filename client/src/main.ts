@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
-import { ConnectScene } from './scenes/ConnectScene';
+import { BootScene } from './scenes/BootScene';
+import { GameScene } from './scenes/GameScene';
+import { HudScene } from './ui/HudScene';
 
 new Phaser.Game({
   type: Phaser.AUTO,
@@ -12,5 +14,5 @@ new Phaser.Game({
     width: window.innerWidth,
     height: window.innerHeight,
   },
-  scene: [ConnectScene],
+  scene: [BootScene, GameScene, HudScene],
 });

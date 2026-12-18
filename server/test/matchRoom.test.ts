@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { ROOM_MATCH } from '@rift/shared';
+import { C2S, MAX_PLAYERS, ROOM_MATCH, TILE, circleHitsWall, type InputMsg } from '@rift/shared';
 import { createGameServer } from '../src/app';
-import type { MatchRoom } from '../src/rooms/MatchRoom';
+import { heroIdOf, type MatchRoom } from '../src/rooms/MatchRoom';
+import { TEST_MAP } from '../src/sim';
 
-describe('MatchRoom (skeleton)', () => {
+describe('MatchRoom', () => {
   let colyseus: ColyseusTestServer;
 
   beforeAll(async () => {
@@ -14,18 +15,92 @@ describe('MatchRoom (skeleton)', () => {
     await colyseus.shutdown();
   });
 
-  it('accepts clients, balances teams and ticks', async () => {
-    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, {});
-    const c1 = await colyseus.connectTo(room, { name: 'A' });
-    const c2 = await colyseus.connectTo(room, { name: 'B' });
+  it('accepts 6 clients, balances teams, spawns at team spawns and ticks', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 1 });
+    const clients = [];
+    for (let i = 0; i < MAX_PLAYERS; i++) clients.push(await colyseus.connectTo(room, { name: `P${i}` }));
     await room.waitForNextPatch();
 
-    expect(room.state.heroes.size).toBe(2);
-    const teams = [...room.state.heroes.values()].map((h) => h.team).sort();
-    expect(teams).toEqual(['blue', 'red']);
+    expect(room.state.mapId).toBe('test');
+    expect(room.state.heroes.size).toBe(6);
+    const heroes = [...room.state.heroes.values()];
+    expect(heroes.filter((h) => h.team === 'blue')).toHaveLength(3);
+    expect(heroes.filter((h) => h.team === 'red')).toHaveLength(3);
+    const blueSpawns = heroes.filter((h) => h.team === 'blue').map((h) => ({ x: h.x, y: h.y }));
+    expect(blueSpawns).toEqual(expect.arrayContaining([...TEST_MAP.bases.blue.heroSpawns]));
+    for (const h of heroes) {
+      expect(h.moveSpeed).toBeGreaterThan(0);
+      expect(h.radius).toBeGreaterThan(0);
+      expect(h.maxHp).toBeGreaterThan(0);
+    }
     expect(room.state.tick).toBeGreaterThan(0);
 
-    await c1.leave();
-    await c2.leave();
+    // a 7th client is refused
+    await expect(colyseus.connectTo(room, { name: 'P7' })).rejects.toBeDefined();
+
+    // the client side sees every hero too
+    await clients[0]!.waitForNextPatch();
+    expect(clients[0]!.state.heroes.size).toBe(6);
+
+    for (const c of clients) await c.leave();
+  });
+
+  it('moves a hero from client input, acks the seq and never crosses walls', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 2 });
+    const client = await colyseus.connectTo(room, { name: 'Mover', team: 'blue' });
+    await room.waitForNextPatch();
+    const id = heroIdOf(client.sessionId);
+    const sim = room.world.heroes.get(id)!;
+    const startX = sim.x;
+
+    // walk right (+ a bogus 10× vector, must be normalized) for 30 ticks: hits the pillar / border
+    let seq = 0;
+    for (let i = 0; i < 30; i++) {
+      const msg: InputMsg = { seq: ++seq, move: { x: 10, y: 0 }, aim: { x: 0, y: 0 } };
+      client.send(C2S.input, msg);
+      await room.waitForNextTimestep();
+      expect(circleHitsWall(room.world.grid, sim.x, sim.y, sim.radius)).toBe(false);
+    }
+    // garbage and stale inputs must not crash the room
+    client.send(C2S.input, { seq: 'x' });
+    client.send(C2S.input, null);
+    client.send(C2S.input, { seq: 1, move: { x: -1, y: 0 } });
+    for (let i = 0; i < 5; i++) await room.waitForNextTimestep();
+    await room.waitForNextPatch();
+
+    const hero = room.state.heroes.get(id)!;
+    expect(hero.lastInputSeq).toBe(seq);
+    expect(hero.x).toBeGreaterThan(startX);
+    // 30 inputs × 17px max
+    expect(hero.x - startX).toBeLessThanOrEqual(30 * (hero.moveSpeed * 0.05) + 1e-6);
+    expect(hero.x).toBeLessThanOrEqual(TEST_MAP.cols * TILE - TILE - hero.radius + 1e-6);
+
+    // client receives the authoritative position
+    await client.waitForNextPatch();
+    const seen = client.state.heroes.get(id)!;
+    expect(seen.x).toBeCloseTo(hero.x, 6);
+    expect(seen.lastInputSeq).toBe(seq);
+
+    await client.leave();
+  });
+
+  it('removes the hero from state and sim when the client leaves', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test' });
+    const stay = await colyseus.connectTo(room, {}); // keeps the room alive (autoDispose)
+    const client = await colyseus.connectTo(room, {});
+    await room.waitForNextPatch();
+    const id = heroIdOf(client.sessionId);
+    expect(room.world.heroes.has(id)).toBe(true);
+    await client.leave();
+    for (let i = 0; i < 20 && room.world.heroes.has(id); i++) await room.waitForNextTimestep();
+    expect(room.world.heroes.has(id)).toBe(false);
+    expect(room.state.heroes.has(id)).toBe(false);
+    await stay.leave();
+  });
+
+  it('uses the real map by default', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, {});
+    expect(room.state.mapId).not.toBe('test');
+    expect(room.world.map.id).toBe(room.state.mapId);
   });
 });

@@ -17,7 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "sim": "node -e \"console.log('sim: not implemented'); process.exit(0)\"",
+    "sim": "tsx tools/bots/sim.ts",
     "build": "npm run build -w @rift/client && npm run build -w @rift/server",
     "start": "npm run start -w @rift/server"
   },

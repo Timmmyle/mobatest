@@ -38,6 +38,8 @@ export interface EntityView {
   shield: number;
   dead: boolean;
   statuses: readonly StatusView[];
+  /** Collision radius in world px (T1.2; optional so fakes need not set it). */
+  radius?: number;
 }
 
 /** Render-ready hero. */
@@ -61,6 +63,8 @@ export interface HeroView extends EntityView {
   connected: boolean;
   /** True for the hero controlled by this client. */
   isLocal: boolean;
+  /** Current move speed px/s (T1.2). */
+  moveSpeed?: number;
 }
 
 /** Persistent skill zone to draw. */
@@ -89,6 +93,8 @@ export interface Snapshot {
   heroes: readonly HeroView[];
   units: readonly EntityView[];
   zones: readonly ZoneView[];
+  /** MapDef.id in play (T1.2), e.g. RIFT_MAP.id. Empty until the first state arrives. */
+  mapId?: string;
 }
 
 /** Connected match session. Created by `joinMatch()` (T1.2). */
