@@ -1,12 +1,25 @@
 import Phaser from 'phaser';
 import type { EntityView, HeroView } from '../net';
+import { attackingAtOf } from './frameState';
 import { heroWorld, teamColor, WORLD_COLOR, NEUTRAL_COLOR } from './colors';
+import { PAD, bodyTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
+import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
+import type { MapView } from './mapRenderer';
+
+const LUNGE_MS = 220;
+const FLASH_MS = 160;
 
 function isHero(e: EntityView): e is HeroView {
   return e.kind === 'hero';
 }
 
+/** Towers and nexus are drawn statically from map data (structures.ts) until M5. */
+export function isStatic(e: EntityView): boolean {
+  return e.kind === 'tower' || e.kind === 'nexus';
+}
+
 function radiusOf(e: EntityView): number {
+  if (e.radius !== undefined && e.radius > 0) return e.radius;
   switch (e.kind) {
     case 'hero': return 16;
     case 'minion': return 9;
@@ -19,99 +32,201 @@ function radiusOf(e: EntityView): number {
   }
 }
 
-class EntitySprite {
-  readonly container: Phaser.GameObjects.Container;
-  private readonly body: Phaser.GameObjects.Graphics;
-  private readonly bar: Phaser.GameObjects.Graphics;
-  private readonly letter: Phaser.GameObjects.Text;
-  private readonly nameText: Phaser.GameObjects.Text | null;
-  private lastHp = -1;
-  private lastMax = -1;
-  private lastShield = -1;
-  seen = true;
+export interface BodyBox { x0: number; y0: number; x1: number; y1: number; height: number }
 
-  constructor(scene: Phaser.Scene, e: EntityView) {
-    const r = radiusOf(e);
-    const hero = isHero(e);
-    this.body = scene.add.graphics();
-    this.bar = scene.add.graphics();
-    const team = teamColor(e.team);
-    // Team ring under the feet.
-    this.body.lineStyle(3, team, 1);
-    this.body.strokeEllipse(0, r * 0.35, r * 2.3, r * 1.5);
-    const fill = hero ? WORLD_COLOR[heroWorld(e.defId)] : e.team === 'neutral' ? NEUTRAL_COLOR : team;
-    this.body.fillStyle(fill, hero ? 1 : 0.85);
-    this.body.lineStyle(2, 0x000000, 0.8);
-    if (e.kind === 'tower' || e.kind === 'nexus') {
-      this.body.fillRect(-r, -r, r * 2, r * 2);
-      this.body.strokeRect(-r, -r, r * 2, r * 2);
-    } else {
-      this.body.fillCircle(0, 0, r);
-      this.body.strokeCircle(0, 0, r);
-    }
-    const ch = (hero ? e.defId : e.kind).charAt(0).toUpperCase();
-    this.letter = scene.add
-      .text(0, 0, ch, { fontFamily: 'monospace', fontSize: `${Math.round(r * 1.1)}px`, color: '#111111', fontStyle: 'bold' })
-      .setOrigin(0.5);
-    this.nameText = hero
-      ? scene.add
-          .text(0, -r - 22, e.defId === '' ? '' : (e as HeroView).name, {
-            fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3,
-          })
-          .setOrigin(0.5)
-      : null;
-    const items: Phaser.GameObjects.GameObject[] = [this.body, this.letter, this.bar];
-    if (this.nameText) items.push(this.nameText);
-    this.container = scene.add.container(e.x, e.y, items).setDepth(10);
-    this.barY = -r - 10;
-    this.barW = Math.max(28, r * 2.4);
-    this.team = team;
-  }
+/** Click/occlusion area of a standing body in world px (feet at e.x, e.y). */
+export function bodyBox(e: EntityView): BodyBox {
+  const r = radiusOf(e);
+  const h = r * 2;
+  return { x0: e.x - r * 0.95, x1: e.x + r * 0.95, y0: e.y - h, y1: e.y + r * 0.35, height: h };
+}
 
-  private barY: number;
-  private barW: number;
-  private team: number;
-
-  update(e: EntityView): void {
-    this.container.setPosition(Math.round(e.x), Math.round(e.y));
-    this.container.setAlpha(e.dead ? 0.25 : 1);
-    if (e.hp !== this.lastHp || e.maxHp !== this.lastMax || e.shield !== this.lastShield) {
-      this.lastHp = e.hp; this.lastMax = e.maxHp; this.lastShield = e.shield;
-      const w = this.barW;
-      const frac = e.maxHp > 0 ? Phaser.Math.Clamp(e.hp / e.maxHp, 0, 1) : 0;
-      this.bar.clear();
-      this.bar.fillStyle(0x000000, 0.7);
-      this.bar.fillRect(-w / 2 - 1, this.barY - 1, w + 2, 7);
-      this.bar.fillStyle(this.team, 1);
-      this.bar.fillRect(-w / 2, this.barY, Math.round(w * frac), 5);
-      if (e.shield > 0 && e.maxHp > 0) {
-        this.bar.fillStyle(0xe5e7eb, 0.9);
-        this.bar.fillRect(-w / 2, this.barY - 3, Math.round(w * Math.min(1, e.shield / e.maxHp)), 2);
-      }
-    }
-  }
-
-  destroy(): void {
-    this.container.destroy();
+function paintBody(g: Phaser.GameObjects.Graphics, w: number, h: number, fill: number, alpha: number, outline: boolean): void {
+  const rad = Math.min(w / 2, h / 3);
+  g.fillStyle(fill, alpha);
+  g.fillRoundedRect(-w / 2, -h, w, h, rad);
+  if (outline) {
+    g.lineStyle(2, 0x000000, 0.85);
+    g.strokeRoundedRect(-w / 2, -h, w, h, rad);
   }
 }
 
-/** Keeps one placeholder sprite per entity id; creates, updates and removes them from each snapshot. */
+/** Sprite parts are baked canvas textures (see bake.ts) so 100 entities cost images, not per-frame path drawing. */
+class EntitySprite {
+  readonly ring: Phaser.GameObjects.Image;
+  readonly lockMark: Phaser.GameObjects.Image;
+  readonly body: Phaser.GameObjects.Container;
+  readonly overlay: Phaser.GameObjects.Container;
+  private readonly flashI: Phaser.GameObjects.Image;
+  private readonly lockBox: Phaser.GameObjects.Image;
+  private readonly face: Phaser.GameObjects.Image;
+  private readonly barBg: Phaser.GameObjects.Image;
+  private readonly barFill: Phaser.GameObjects.Image;
+  private readonly barShield: Phaser.GameObjects.Image;
+  private silhouette: Phaser.GameObjects.Graphics | null = null;
+  private readonly r: number;
+  private readonly w: number;
+  private readonly h: number;
+  private readonly barW: number;
+  private lastX = NaN;
+  private lastY = NaN;
+  private phase = 0;
+  private fall = 0;
+  private flashAt = -1e9;
+  private lockShown = false;
+  seen = true;
+
+  constructor(private readonly scene: Phaser.Scene, e: EntityView) {
+    const r = (this.r = radiusOf(e));
+    const hero = isHero(e);
+    const w = (this.w = r * 1.8);
+    const h = (this.h = r * 2);
+    const team = teamColor(e.team);
+    this.barW = Math.max(30, w * 1.25);
+
+    // Ground layer: shadow + team ring (flat ellipse, 0.5 aspect) and the lock mark.
+    this.ring = scene.add.image(e.x, e.y, ringTexture(scene, r, team).key).setDepth(DEPTH_GROUND + 0.2);
+    this.lockMark = scene.add.image(e.x, e.y, lockTexture(scene, r)).setDepth(DEPTH_GROUND + 0.3).setVisible(false);
+
+    // Standing body.
+    const fill = hero ? WORLD_COLOR[heroWorld(e.defId)] : e.team === 'neutral' ? NEUTRAL_COLOR : team;
+    const ch = (hero ? e.defId : e.kind).charAt(0).toUpperCase();
+    const anchorY = (t: { h: number }) => (t.h - PAD) / t.h;
+    const bt = bodyTexture(scene, w, h, fill, team, ch, 'normal');
+    const bodyI = scene.add.image(0, 0, bt.key).setOrigin(0.5, anchorY(bt));
+    const ft = bodyTexture(scene, w, h, fill, team, ch, 'flash');
+    this.flashI = scene.add.image(0, 0, ft.key).setOrigin(0.5, anchorY(ft)).setAlpha(0);
+    const lt = bodyTexture(scene, w, h, fill, team, ch, 'lock');
+    this.lockBox = scene.add.image(0, 0, lt.key).setOrigin(0.5, anchorY(lt)).setVisible(false);
+    this.face = scene.add.image(0, -h * 0.72, faceTexture(scene));
+    this.body = scene.add.container(e.x, e.y, [bodyI, this.flashI, this.face, this.lockBox]);
+
+    // Overlay: hp bar and name follow the body height.
+    const white = whiteKey(scene);
+    const by = -h - 10;
+    this.barBg = scene.add.image(-this.barW / 2 - 1, by - 1, white).setOrigin(0, 0).setTint(0x000000).setAlpha(0.75);
+    this.barBg.setDisplaySize(this.barW + 2, 7);
+    this.barFill = scene.add.image(-this.barW / 2, by, white).setOrigin(0, 0).setTint(team);
+    this.barShield = scene.add.image(-this.barW / 2, by - 3, white).setOrigin(0, 0).setTint(0xe5e7eb).setVisible(false);
+    const items: Phaser.GameObjects.GameObject[] = [this.barBg, this.barFill, this.barShield];
+    if (hero) {
+      items.push(
+        scene.add
+          .text(0, -h - 20, (e as HeroView).name, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 })
+          .setOrigin(0.5),
+      );
+    }
+    this.overlay = scene.add.container(e.x, e.y, items).setDepth(DEPTH_OVERLAY);
+
+    if (hero && (e as HeroView).isLocal) {
+      this.silhouette = scene.add.graphics().setDepth(DEPTH_OVERLAY - 1).setVisible(false);
+      paintBody(this.silhouette, w, h, team, 0.35, false);
+      this.silhouette.lineStyle(2, 0xffffff, 0.95);
+      this.silhouette.strokeRoundedRect(-w / 2, -h, w, h, Math.min(w / 2, h / 3));
+      this.silhouette.lineStyle(2, team, 1);
+      this.silhouette.strokeRoundedRect(-w / 2 - 2, -h - 2, w + 4, h + 4, Math.min(w / 2, h / 3) + 2);
+    }
+  }
+
+  flash(now: number): void {
+    this.flashAt = now;
+  }
+
+  update(e: EntityView, timeMs: number, now: number, locked: boolean, view: MapView): void {
+    const x = Math.round(e.x);
+    const y = Math.round(e.y);
+    const dead = e.dead;
+
+    // Walk bob: advance a phase while the position changes.
+    if (!Number.isNaN(this.lastX)) {
+      const moved = Math.hypot(e.x - this.lastX, e.y - this.lastY);
+      if (moved > 0.3) this.phase += 0.35;
+      else this.phase = 0;
+    }
+    this.lastX = e.x;
+    this.lastY = e.y;
+    const bob = this.phase > 0 ? Math.abs(Math.sin(this.phase)) * 3 : 0;
+
+    // Attack lunge toward facing.
+    let ox = 0;
+    let oy = 0;
+    const since = timeMs - attackingAtOf(e);
+    if (!dead && since >= 0 && since < LUNGE_MS) {
+      const k = Math.sin((Math.PI * since) / LUNGE_MS) * 9;
+      ox = Math.cos(e.facing) * k;
+      oy = Math.sin(e.facing) * k * 0.7;
+    }
+
+    this.ring.setPosition(x, y);
+    this.lockMark.setPosition(x, y);
+    this.body.setPosition(Math.round(x + ox), Math.round(y + oy - bob));
+    this.body.setDepth(tallDepth(y));
+    this.overlay.setPosition(x, y);
+    this.overlay.setVisible(!dead);
+
+    // Death: fall sideways and fade.
+    const targetFall = dead ? (Math.cos(e.facing) >= 0 ? -1 : 1) * (Math.PI / 2) : 0;
+    this.fall += (targetFall - this.fall) * 0.25;
+    this.body.setRotation(this.fall);
+
+    const inBush = !dead && view.inBush(e.x, e.y);
+    this.body.setAlpha(dead ? 0.35 : inBush ? 0.5 : 1);
+    this.ring.setAlpha(dead ? 0 : inBush ? 0.5 : 1);
+
+    // Face dots shift toward facing and hide when looking away (north).
+    this.face.setX(Math.round(Math.cos(e.facing) * this.r * 0.4));
+    this.face.setVisible(Math.sin(e.facing) > -0.5);
+
+    this.flashI.setAlpha(Math.max(0, 1 - (now - this.flashAt) / FLASH_MS) * 0.8);
+
+    if (locked !== this.lockShown) {
+      this.lockShown = locked;
+      this.lockMark.setVisible(locked);
+      this.lockBox.setVisible(locked);
+    }
+
+    if (this.silhouette) {
+      const hidden = !dead && view.isOccluded(e.x, e.y, this.h);
+      this.silhouette.setVisible(hidden);
+      if (hidden) this.silhouette.setPosition(x, y);
+    }
+
+    const frac = e.maxHp > 0 ? Phaser.Math.Clamp(e.hp / e.maxHp, 0, 1) : 0;
+    this.barFill.setDisplaySize(Math.max(0.001, Math.round(this.barW * frac)), 5);
+    this.barFill.setVisible(frac > 0);
+    const sh = e.shield > 0 && e.maxHp > 0;
+    this.barShield.setVisible(sh);
+    if (sh) this.barShield.setDisplaySize(Math.round(this.barW * Math.min(1, e.shield / e.maxHp)), 2);
+  }
+
+  destroy(): void {
+    this.ring.destroy();
+    this.lockMark.destroy();
+    this.body.destroy();
+    this.overlay.destroy();
+    this.silhouette?.destroy();
+  }
+}
+
+/** Keeps one placeholder 3/4 sprite per entity id; creates, updates and removes them from each snapshot. */
 export class EntityLayer {
   private readonly sprites = new Map<string, EntitySprite>();
 
-  constructor(private readonly scene: Phaser.Scene) {}
+  constructor(private readonly scene: Phaser.Scene, private readonly view: MapView) {}
 
-  sync(entities: Iterable<EntityView>): void {
+  /** `lockedId`: target locked by the local hero (red mark). */
+  sync(entities: Iterable<EntityView>, timeMs: number, lockedId: string): void {
+    const now = this.scene.time.now;
     for (const s of this.sprites.values()) s.seen = false;
     for (const e of entities) {
+      if (isStatic(e)) continue;
       let s = this.sprites.get(e.id);
       if (!s) {
         s = new EntitySprite(this.scene, e);
         this.sprites.set(e.id, s);
       }
       s.seen = true;
-      s.update(e);
+      s.update(e, timeMs, now, e.id === lockedId && lockedId !== '', this.view);
     }
     for (const [id, s] of this.sprites) {
       if (!s.seen) {
@@ -119,6 +234,11 @@ export class EntityLayer {
         this.sprites.delete(id);
       }
     }
+  }
+
+  /** Red flash on a unit that was hit. */
+  flash(id: string): void {
+    this.sprites.get(id)?.flash(this.scene.time.now);
   }
 
   get count(): number {

@@ -108,6 +108,10 @@ export class InterpolationSet {
     for (const id of this.buffers.keys()) if (!alive.has(id)) this.buffers.delete(id);
   }
 
+  delete(id: string): void {
+    this.buffers.delete(id);
+  }
+
   sample(id: string, t: number): Sample | undefined {
     return this.buffers.get(id)?.sample(t);
   }

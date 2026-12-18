@@ -34,6 +34,8 @@ export const UnitState = schema(
     statuses: t.array(StatusState),
     /** Collision radius in world px (T1.1). */
     radius: t.number().default(0),
+    /** Match time (ms) of the latest basic-attack windup start (T2.1, attack animation); 0 = never. */
+    attackingAt: t.number().default(0),
   },
   'UnitState',
 );
@@ -65,6 +67,8 @@ export const HeroState = UnitState.extend(
     isBot: t.boolean().default(false),
     /** Current move speed px/s (T1.1, used by client prediction). */
     moveSpeed: t.number().default(0),
+    /** Locked basic-attack target id ('' = none) (T2.1). */
+    attackTargetId: t.string().default(''),
   },
   'HeroState',
 );
@@ -90,6 +94,22 @@ export const ZoneState = schema(
 );
 export type ZoneState = SchemaType<typeof ZoneState>;
 
+/** Basic-attack projectile in flight (T2.1). Short-lived; interpolated by the client like units. */
+export const ProjectileState = schema(
+  {
+    id: t.string().default(''),
+    ownerId: t.string().default(''),
+    team: t.string().default(''), // Team | 'neutral'
+    x: t.number().default(0),
+    y: t.number().default(0),
+    angle: t.number().default(0),
+    radius: t.number().default(0),
+    fx: t.string().default(''),
+  },
+  'ProjectileState',
+);
+export type ProjectileState = SchemaType<typeof ProjectileState>;
+
 /** Root state of a MatchRoom. */
 export const MatchState = schema(
   {
@@ -106,6 +126,8 @@ export const MatchState = schema(
     zones: t.map(ZoneState),
     /** MapDef.id of the map in play (T1.1); the client resolves it for prediction. */
     mapId: t.string().default(''),
+    /** Projectiles in flight keyed by id (T2.1). */
+    projectiles: t.map(ProjectileState),
   },
   'MatchState',
 );

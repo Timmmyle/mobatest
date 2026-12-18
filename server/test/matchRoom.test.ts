@@ -1,6 +1,17 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
-import { C2S, MAX_PLAYERS, ROOM_MATCH, TILE, circleHitsWall, type InputMsg } from '@rift/shared';
+import {
+  C2S,
+  MAX_PLAYERS,
+  ROOM_MATCH,
+  S2C,
+  TILE,
+  circleHitsWall,
+  type DamageEvent,
+  type DeathEvent,
+  type InputMsg,
+  type RespawnEvent,
+} from '@rift/shared';
 import { createGameServer } from '../src/app';
 import { heroIdOf, type MatchRoom } from '../src/rooms/MatchRoom';
 import { TEST_MAP } from '../src/sim';
@@ -102,5 +113,64 @@ describe('MatchRoom', () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, {});
     expect(room.state.mapId).not.toBe('test');
     expect(room.world.map.id).toBe(room.state.mapId);
+  });
+
+  // T2.1: devClass, attack messages, projectiles in state, damage/death/respawn events
+  it('marksman kills a fighter through attack messages; events + projectiles are synced', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 3 });
+    const shooter = await colyseus.connectTo(room, { name: 'S', team: 'blue', devClass: 'marksman' });
+    const victim = await colyseus.connectTo(room, { name: 'V', team: 'red', devClass: 'nope' as never });
+    await room.waitForNextPatch();
+    const sid = heroIdOf(shooter.sessionId);
+    const vid = heroIdOf(victim.sessionId);
+    const s = room.world.heroes.get(sid)!;
+    const v = room.world.heroes.get(vid)!;
+    expect(room.state.heroes.get(sid)!.defId).toBe('dev-marksman');
+    expect(room.state.heroes.get(vid)!.defId).toBe('dev-fighter'); // invalid devClass → default
+
+    s.x = 600;
+    s.y = 14 * 48 + 24;
+    v.x = 1000;
+    v.y = s.y;
+    v.hp = 60;
+
+    const damage: DamageEvent[] = [];
+    const deaths: DeathEvent[] = [];
+    const respawns: RespawnEvent[] = [];
+    victim.onMessage(S2C.damage, (e: DamageEvent) => damage.push(e));
+    victim.onMessage(S2C.death, (e: DeathEvent) => deaths.push(e));
+    victim.onMessage(S2C.respawn, (e: RespawnEvent) => respawns.push(e));
+
+    shooter.send(C2S.attack, { targetId: vid });
+    let sawProjectile = false;
+    for (let i = 0; i < 40 && !v.dead; i++) {
+      await room.waitForNextTimestep();
+      if (room.state.projectiles.size > 0) sawProjectile = true;
+    }
+    expect(sawProjectile).toBe(true);
+    expect(v.dead).toBe(true);
+    await room.waitForNextPatch();
+    const vs = room.state.heroes.get(vid)!;
+    expect(vs.dead).toBe(true);
+    expect(vs.respawnAt).toBeGreaterThan(room.state.timeMs);
+    expect(room.state.heroes.get(sid)!.kills).toBe(1);
+    expect(room.state.heroes.get(sid)!.attackTargetId).toBe('');
+    expect(room.state.heroes.get(sid)!.attackingAt).toBeGreaterThan(0);
+
+    // fast-forward to the respawn
+    room.world.heroes.get(vid)!.respawnAt = room.world.timeMs + 100;
+    for (let i = 0; i < 6; i++) await room.waitForNextTimestep();
+    await victim.waitForNextPatch();
+    expect(damage.length).toBeGreaterThan(0);
+    expect(damage[0]).toMatchObject({ sourceId: sid, targetId: vid, source: 'basic', damageType: 'physical' });
+    expect(deaths).toEqual([expect.objectContaining({ unitId: vid, killerId: sid, unitKind: 'hero' })]);
+    expect(respawns).toEqual([expect.objectContaining({ unitId: vid })]);
+    expect(victim.state.heroes.get(vid)!.dead).toBe(false);
+
+    shooter.send(C2S.stopAttack, {});
+    shooter.send(C2S.attack, { bogus: true });
+    await room.waitForNextTimestep();
+    await shooter.leave();
+    await victim.leave();
   });
 });

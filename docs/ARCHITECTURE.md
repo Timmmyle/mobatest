@@ -129,6 +129,10 @@ Nguyên tắc:
 
 Sát thương trong một tick được **gom rồi áp ở bước 10**, nên thứ tự giữa các unit trong cùng tick không đổi kết quả (lặp lại được).
 
+**Đã cài (T2.1)**: 1 `input` (lệnh attack/stopAttack xếp hàng, áp đầu tick, trước WASD) → 6 `movement` (WASD → tự đi tới mục tiêu khi không có WASD và ngoài tầm → đẩy mềm giữa tướng) → 7 `combat` → 8 `projectiles` → 10+11 `damage` (gom, áp, rồi mới xét chết; hồi máu đặc tính Đấu sĩ áp sau sát thương) → 12 `economy` (hồi sinh, suối). Số tinh chỉnh chưa có trong hợp đồng nằm ở `server/src/sim/tuning.ts` (bán kính suối 350px, leash windup 100px, đẩy mềm 25% chồng lấn/tick tối đa 6px).
+
+Luật đánh thường (T2.1): tầm tính mép–mép; windup = `HeroDef.basicAttack.windupMs` hoặc 30% chu kỳ (tối đa 60%); WASD trong windup hủy đòn (hoàn bộ đếm); mục tiêu ra xa quá tầm + 100px trong windup cũng hủy; tướng không có HeroDef đánh xa khi tầm ≥ 300; đạn đánh thường đuổi mục tiêu 1200px/s, bỏ qua tường, mục tiêu chết thì đạn tan. Bộ đếm giữ thời điểm bắt đầu lẻ (không làm tròn theo tick) nên tốc đánh dài hạn đúng bằng `attackSpeed`.
+
 ## 5. Hợp đồng dữ liệu (`shared/src`)
 
 - `types/common.ts`: `Team`, `WorldId`, `HeroClass`, `SkillSlot`, `Vec2`, `DamageType`, `UnitKind`, `Difficulty`, `Scalar`.
@@ -418,7 +422,7 @@ Client → server (`room.send(C2S.x, payload)`):
 
 Server → client (`room.onMessage(S2C.x, cb)`): `damage`, `heal`, `death`, `respawn`, `levelUp`, `gold` (chỉ chủ), `castFx`, `castFailed` (chỉ người cast), `announce`, `gameOver`. Payload xem file.
 
-`joinOrCreate(ROOM_MATCH, JoinOptions)` với `JoinOptions = { name?, heroId?, team? }`.
+`joinOrCreate(ROOM_MATCH, JoinOptions)` với `JoinOptions = { name?, heroId?, team?, devClass? }`. `devClass` (T2.1): hệ dùng khi `heroId` chưa có HeroDef (mặc định fighter); khi đó `defId = 'dev-<class>'`.
 
 ## 8. State Colyseus (`server/src/schema/MatchState.ts`)
 
@@ -429,7 +433,9 @@ Dùng `schema({...}, 'Name')` + `t.*` của `@colyseus/schema` 5 (không decorat
 - `HeroState = UnitState.extend(...)`: sessionId, name, level, xp, gold, skillPoints, skillRanks[], cooldownEnds[], items[], kills, deaths, assists, respawnAt, lastInputSeq, connected, isBot.
 - `ZoneState`: hình vùng chiêu tồn tại lâu.
 
-Engine thêm trường ở **cuối** schema. Đạn bay nhanh không đưa vào state: client vẽ từ `castFx` (có `speed`, `from`, `to`).
+Engine thêm trường ở **cuối** schema. Đạn chiêu bay nhanh không đưa vào state: client vẽ từ `castFx` (có `speed`, `from`, `to`).
+
+T2.1 thêm: `UnitState.attackingAt` (ms bắt đầu windup gần nhất), `HeroState.attackTargetId`, `MatchState.projectiles: map<ProjectileState>` (đạn **đánh thường** đuổi mục tiêu: id, ownerId, team, x, y, angle, radius, fx = `basic_<class>`). Đạn trúng thì ở lại state thêm 1 lần đồng bộ tại điểm trúng rồi mới xóa.
 
 ## 9. API `client/src/net/` cho scene (`client/src/net/types.ts`)
 
@@ -452,7 +458,7 @@ interface Snapshot {
   local: HeroView | null; heroes: readonly HeroView[]; units: readonly EntityView[]; zones: readonly ZoneView[];
 }
 ```
-`EntityView`/`HeroView`/`ZoneView` là object thuần trùng tên trường với schema (xem file). Scene vẽ theo `Snapshot`, không giữ tham chiếu qua frame.
+`EntityView`/`HeroView`/`ZoneView`/`ProjectileView` là object thuần trùng tên trường với schema (xem file). `Snapshot.projectiles` nội suy trễ 100ms như unit; đạn đã bị xóa khỏi state vẫn được vẽ tới khi thời điểm vẽ vượt mẫu cuối. Tướng mình đứng yên và đang khóa mục tiêu → `facing` hướng về mục tiêu. Prediction bỏ qua tự đi tới mục tiêu và đẩy mềm; reconciliation làm mờ phần lệch. Scene vẽ theo `Snapshot`, không giữ tham chiếu qua frame.
 
 ## 10. Giá trị TBD (chưa có trong GAME_DESIGN, architect tạm đặt)
 

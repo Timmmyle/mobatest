@@ -3,7 +3,7 @@
  * so frames can be delayed (lag simulation), buffered and interpolated safely.
  */
 import type { StatusType, Team, UnitKind } from '@rift/shared';
-import type { EntityView, HeroView, Snapshot, StatusView, ZoneView } from './types';
+import type { EntityView, HeroView, ProjectileView, Snapshot, StatusView, ZoneView } from './types';
 
 export interface ServerFrame {
   timeMs: number;
@@ -14,6 +14,7 @@ export interface ServerFrame {
   heroes: HeroFrame[];
   units: EntityView[];
   zones: ZoneView[];
+  projectiles: ProjectileView[];
 }
 
 /** Minimal structural view of the schema objects (the client decodes them via reflection). */
@@ -38,6 +39,7 @@ interface UnitLike {
   dead: boolean;
   statuses?: ArrayLike<{ type: string; endsAt: number }>;
   radius?: number;
+  attackingAt?: number;
 }
 interface HeroLike extends UnitLike {
   sessionId: string;
@@ -56,6 +58,17 @@ interface HeroLike extends UnitLike {
   lastInputSeq: number;
   connected: boolean;
   moveSpeed?: number;
+  attackTargetId?: string;
+}
+interface ProjectileLike {
+  id: string;
+  ownerId: string;
+  team: string;
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  fx: string;
 }
 interface ZoneLike {
   id: string;
@@ -80,6 +93,7 @@ export interface StateLike {
   heroes?: Iter<HeroLike>;
   units?: Iter<UnitLike>;
   zones?: Iter<ZoneLike>;
+  projectiles?: Iter<ProjectileLike>;
 }
 
 /** Hero + ack info for reconciliation (lastInputSeq is not part of HeroView). */
@@ -112,6 +126,7 @@ function unitView(u: UnitLike): EntityView {
     dead: u.dead,
     statuses: statuses(u),
     radius: u.radius,
+    attackingAt: u.attackingAt ?? 0,
   };
 }
 
@@ -137,6 +152,7 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
       connected: h.connected,
       isLocal: h.sessionId === localSessionId,
       moveSpeed: h.moveSpeed,
+      attackTargetId: h.attackTargetId ?? '',
       lastInputSeq: h.lastInputSeq,
     });
   });
@@ -159,6 +175,19 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
       endsAt: z.endsAt,
     }),
   );
+  const projectiles: ProjectileView[] = [];
+  state.projectiles?.forEach((p) =>
+    projectiles.push({
+      id: p.id,
+      ownerId: p.ownerId,
+      team: (p.team || 'neutral') as Team | 'neutral',
+      x: p.x,
+      y: p.y,
+      angle: p.angle,
+      radius: p.radius,
+      fx: p.fx,
+    }),
+  );
   return {
     timeMs: state.timeMs,
     tick: state.tick,
@@ -168,5 +197,6 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
     heroes,
     units,
     zones,
+    projectiles,
   };
 }

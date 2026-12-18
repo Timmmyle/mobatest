@@ -3,7 +3,7 @@
  * State (positions, HP, cooldowns...) is synced by Colyseus schema, NOT by these messages.
  * Messages are only for player intent (C2S) and one-shot events for effects/UI (S2C).
  */
-import type { DamageType, SkillSlot, Team, UnitKind, Vec2 } from './types/common';
+import type { DamageType, HeroClass, SkillSlot, Team, UnitKind, Vec2 } from './types/common';
 
 // ── Client → Server ──────────────────────────────────────────────────────────
 
@@ -93,6 +93,8 @@ export interface JoinOptions {
   heroId?: string;
   /** Preferred team; server may override to balance. */
   team?: Team;
+  /** Dev/testing (T2.1): class stats to use while heroId has no HeroDef (default 'fighter'). */
+  devClass?: HeroClass;
 }
 
 // ── Server → Client events ───────────────────────────────────────────────────

@@ -41,3 +41,15 @@ export const TILE_COLORS: Record<string, readonly [string, string]> = {
   '"': ['#1f5a2a', '#256530'], // bush
   '~': ['#3b6ea8', '#4177b3'], // river
 };
+
+/** Multiply an 0xRRGGBB color by f (f<1 darker, f>1 lighter, clamped). */
+export function shade(color: number, f: number): number {
+  const r = Math.min(255, Math.round(((color >> 16) & 255) * f));
+  const g = Math.min(255, Math.round(((color >> 8) & 255) * f));
+  const b = Math.min(255, Math.round((color & 255) * f));
+  return (r << 16) | (g << 8) | b;
+}
+
+export function css(color: number): string {
+  return '#' + color.toString(16).padStart(6, '0');
+}

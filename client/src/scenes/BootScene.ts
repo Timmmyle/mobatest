@@ -25,7 +25,11 @@ export class BootScene extends Phaser.Scene {
   }
 
   private async start(label: Phaser.GameObjects.Text): Promise<void> {
-    const wantFake = new URLSearchParams(location.search).get('net') === 'fake';
+    const qs = new URLSearchParams(location.search);
+    const wantFake = qs.get('net') === 'fake';
+    // Dev: ?class=tank|fighter|assassin|mage|marksman picks the hero class (JoinOptions.devClass, engine T2.1).
+    const cls = qs.get('class');
+    const devClass = cls && ['tank', 'fighter', 'assassin', 'mage', 'marksman'].includes(cls) ? { devClass: cls } : {};
     const joinMatch = (netNs as { joinMatch?: JoinMatch }).joinMatch;
     const realMap = (sharedNs as { RIFT_MAP?: MapDef }).RIFT_MAP;
     const map: MapDef = realMap ?? DEV_MAP;
@@ -33,7 +37,7 @@ export class BootScene extends Phaser.Scene {
     let warn = '';
     try {
       if (!wantFake && joinMatch) {
-        net = await joinMatch({ name: 'Player' });
+        net = await joinMatch({ name: 'Player', ...devClass } as Parameters<JoinMatch>[0]);
       } else {
         if (!wantFake) warn = ' (joinMatch not available, using fake net)';
         net = new FakeGameNet(map);

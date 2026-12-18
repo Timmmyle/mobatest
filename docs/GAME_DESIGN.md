@@ -14,13 +14,24 @@ MOBA 2D top-down, pixel art, 3v3 online trên trình duyệt. Tài liệu này l
 | Rừng Hoang (`wild`) | Bộ lạc, thú, golem, elf | `#27AE60` lá, `#8D6E63` nâu, `#E1B866` |
 | Vực Thẳm (`abyss`) | Quỷ, chiêu hồn, bóng tối | `#8E44AD` tím, `#111111`, `#8B0000` |
 
-## 2. Đồ họa (pixel art)
+## 2. Đồ họa (pixel art, góc nhìn top-down 3/4)
 
+### Góc nhìn 3/4 (oblique, kiểu Zelda / Stardew – không phải isometric)
+- **Mặt đất vẽ phẳng, không méo**: 1 world px = 1 px màn hình (trước khi zoom). Vòng tròn trên đất vẫn là vòng tròn → logic, va chạm, chỉ báo chiêu giữ nguyên hệ tọa độ 2D.
+- **Vật có chiều cao** (tường, đá, cây, trụ, nhà chính, tướng, lính, quái) vẽ **mặt trên + mặt trước hướng nam** nhô lên trên màn hình. Gốc vẽ (anchor) = chân/đáy vật, đặt đúng vị trí logic.
+- **Tường**: ô `#` vẽ phần mặt trên; nếu ô ngay phía nam là ô đi được thì vẽ thêm **mặt tường đứng** cao 1 tile (48px) ở phía nam, tối hơn mặt trên. Cạnh tường giáp ô đi được có viền sáng (mép trên) và bóng đổ nhẹ trên nền ngay dưới chân tường.
+- **Sắp lớp theo Y (Y-sort)**: mọi vật có chiều cao vẽ theo `depth = y chân`. Vật ở thấp hơn trên màn hình che vật ở cao hơn.
+- **Bị che khuất**: khi tướng phe mình đứng sau vật cao (tường mặt đứng, cây, trụ) thì vật đó mờ 50% quanh tướng, hoặc vẽ bóng viền (silhouette) của tướng xuyên qua.
+- **Bóng đổ**: elip tối mờ dưới chân mọi unit. Vòng đội là elip (dẹt 0.5) dưới chân.
+- **Chọn mục tiêu bằng chuột**: vùng click của unit = thân hình đứng (không chỉ vòng chân), client tự đổi ra `targetId`.
+- Đạn bay vẽ ở độ cao ~24px trên mặt đất (có bóng dưới đất) cho có chiều sâu; va chạm vẫn tính trên mặt đất.
+
+### Thông số
 - Tile 16×16 art, render ×3 → **1 tile = 48 world px**. Đơn vị trong code = world px.
 - Tướng 32×32 (tank 40×40), lính 16–24, boss 64×64. 4 hướng (trái = lật phải).
 - Animation: idle 4, walk 6, attack 4, cast 4, death 6 frame.
 - Đội: vòng dưới chân + thanh máu (Xanh `#3B82F6` / Đỏ `#EF4444`). Chiêu địch viền đỏ.
-- Giai đoạn đầu: **placeholder** = hình tròn/khối màu theo thế giới + chữ cái đầu tên tướng. Asset pixel thật thay sau, không đổi logic.
+- Giai đoạn đầu: **placeholder 3/4** = thân hình đứng (khối bo tròn cao ~1.4× bán kính, màu theo thế giới, chữ cái đầu tên tướng trên ngực) đứng trên bóng elip; trụ = khối cao 2 tile; nhà chính = khối 3×3 tile cao 2 tile. Asset pixel thật thay sau, không đổi logic.
 - Phaser config: `pixelArt: true`, `roundPixels: true`.
 
 ## 3. Điều khiển
@@ -51,6 +62,7 @@ Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay 
 - **Trang bị**: ~12 món, tối đa 3 ô, mua khi ở nhà (bán kính 600px quanh nhà chính).
 - **Sát thương**: vật lý giảm theo giáp, phép giảm theo kháng phép: `dmg × 100 / (100 + resist)`.
 - **Hồi sinh**: `6s + 2s × cấp`.
+- **Đã chốt thêm (M0)**: bán đồ hoàn 50%; giảm hồi chiêu tối đa 40%; suối hồi 10% máu tối đa/giây; đợt lính đầu ở giây 15; trụ và lính đánh 1 phát/giây; trụ nhà dùng chỉ số trụ trong; lính giáp/kháng phép 0; chiêu chọn mục tiêu mà không chỉ định thì lấy địch gần con trỏ nhất trong 120px, không có ai thì không tung và không tính hồi chiêu.
 - **Khống chế**: stun, root, slow, silence, knockback, pull, taunt. Đỡ đòn giảm 15% thời gian khống chế.
 
 ### Chỉ số gốc theo hệ (cấp 1 / mỗi cấp thêm)

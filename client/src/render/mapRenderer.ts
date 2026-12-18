@@ -1,36 +1,214 @@
 import Phaser from 'phaser';
 import type { MapDef } from '@rift/shared';
-import { TEAM_COLOR, TILE_COLORS } from './colors';
+import { TILE_COLORS } from './colors';
+import { DEPTH_FLOOR, tallDepth } from './depth';
 
-/** Pixels per tile on the backing canvas; scaled up with nearest filtering (pixel art look, small memory). */
-const PX = 4;
+/** Canvas px per tile (16x16 art), shown x3 -> 1 tile = 48 world px. */
+const PX = 16;
+/** Wall height in tiles. */
+const WALL_H = 1;
 
-/** Draws the whole MapDef into one canvas texture shown as a single scaled image. */
-export function drawMap(scene: Phaser.Scene, map: MapDef): Phaser.GameObjects.Image {
+function hash(c: number, r: number, k: number): number {
+  let h = (c * 374761393 + r * 668265263 + k * 2147483647) >>> 0;
+  h = ((h ^ (h >>> 13)) * 1274126177) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export interface Rect { x0: number; y0: number; x1: number; y1: number; footY: number }
+
+/** Queries on the drawn map used by entity rendering. */
+export class MapView {
+  /** Extra occluders (towers, nexus) registered by structures.ts. */
+  readonly occluders: Rect[] = [];
+
+  constructor(readonly map: MapDef) {}
+
+  tileAt(x: number, y: number): string {
+    const ts = this.map.tileSize;
+    const c = Math.floor(x / ts);
+    const r = Math.floor(y / ts);
+    if (r < 0 || r >= this.map.rows || c < 0 || c >= this.map.cols) return '#';
+    return this.map.tiles[r]?.[c] ?? '#';
+  }
+
+  inBush(x: number, y: number): boolean {
+    return this.tileAt(x, y) === '"';
+  }
+
+  /**
+   * True if a body standing at (x, footY) with the given height is hidden behind a tall object
+   * (wall top/face or structure) that sorts in front of it.
+   */
+  isOccluded(x: number, footY: number, height: number): boolean {
+    const ts = this.map.tileSize;
+    const samples = [footY - 6, footY - height * 0.55, footY - height + 3];
+    for (const sy of samples) {
+      const r0 = Math.floor(sy / ts);
+      // Wall whose face covers this screen tile, or whose raised top covers it.
+      for (const rr of [r0, r0 + 1]) {
+        if (this.tileAt(x, rr * ts + 1) === '#' && (rr + 1) * ts > footY) return true;
+      }
+    }
+    for (const o of this.occluders) {
+      if (o.footY > footY && x > o.x0 && x < o.x1 && footY - height < o.y1 && footY > o.y0) return true;
+    }
+    return false;
+  }
+}
+
+function drawGround(ctx: CanvasRenderingContext2D, map: MapDef): void {
+  const wall = (c: number, r: number) => (map.tiles[r]?.[c] ?? '#') === '#';
+  for (let r = 0; r < map.rows; r++) {
+    const row = map.tiles[r] ?? '';
+    for (let c = 0; c < map.cols; c++) {
+      const ch = row[c] ?? '#';
+      const colors = TILE_COLORS[ch] ?? TILE_COLORS['#']!;
+      const x = c * PX;
+      const y = r * PX;
+      ctx.fillStyle = colors[(r + c) & 1]!;
+      ctx.fillRect(x, y, PX, PX);
+      if (ch === '#') continue;
+      // Speckles: deterministic pixel noise so the floor is not a flat checker.
+      const n = ch === '.' ? 5 : 4;
+      for (let i = 0; i < n; i++) {
+        const h = hash(c, r, i);
+        ctx.fillStyle = h & 0x10000 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.10)';
+        ctx.fillRect(x + (h % 15), y + ((h >>> 8) % 15), 1 + (h & 1), 1);
+      }
+      if (ch === ',') {
+        for (let i = 0; i < 2; i++) {
+          const h = hash(c, r, 9 + i);
+          const tx = x + 2 + (h % 12);
+          const ty = y + 3 + ((h >>> 6) % 10);
+          ctx.fillStyle = '#2f6a2d';
+          ctx.fillRect(tx, ty, 1, 2);
+          ctx.fillRect(tx + 2, ty + 1, 1, 1);
+        }
+      } else if (ch === '~') {
+        ctx.fillStyle = 'rgba(255,255,255,0.18)';
+        const h = hash(c, r, 3);
+        ctx.fillRect(x + (h % 8), y + 4 + ((h >>> 5) % 3) * 3, 5, 1);
+      } else if (ch === '"') {
+        ctx.fillStyle = '#17491f';
+        ctx.fillRect(x, y, PX, PX);
+        ctx.fillStyle = '#2d7a37';
+        for (let i = 0; i < 4; i++) {
+          const h = hash(c, r, 20 + i);
+          ctx.fillRect(x + (h % 13), y + ((h >>> 7) % 13), 3, 2);
+        }
+      }
+      // Wall shadow cast onto the floor right south of the wall.
+      if (wall(c, r - 1)) {
+        ctx.fillStyle = 'rgba(0,0,0,0.30)';
+        ctx.fillRect(x, y, PX, 5);
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        ctx.fillRect(x, y + 5, PX, 3);
+      }
+    }
+  }
+  // Fountain pad (team tinted) so bases read differently from lanes.
+  for (const team of ['blue', 'red'] as const) {
+    const f = map.bases[team].fountain;
+    ctx.fillStyle = team === 'blue' ? 'rgba(59,130,246,0.28)' : 'rgba(239,68,68,0.28)';
+    const cx = (f.x / map.tileSize) * PX;
+    const cy = (f.y / map.tileSize) * PX;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 4 * PX, 4 * PX, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Keep walls out of the pad tint.
+  ctx.fillStyle = TILE_COLORS['#']![0];
+  for (let r = 0; r < map.rows; r++) {
+    for (let c = 0; c < map.cols; c++) if (wall(c, r)) ctx.fillRect(c * PX, r * PX, PX, PX);
+  }
+}
+
+/** Draws wall top, wall face and bush clumps of one tile row into the row canvas (2 tiles tall). */
+function drawRow(ctx: CanvasRenderingContext2D, map: MapDef, r: number): boolean {
+  const wall = (c: number, rr: number) => (map.tiles[rr]?.[c] ?? '#') === '#';
+  const row = map.tiles[r] ?? '';
+  let any = false;
+  for (let c = 0; c < map.cols; c++) {
+    const ch = row[c] ?? '#';
+    const x = c * PX;
+    if (ch === '#') {
+      any = true;
+      // Raised top face (screen tile r-1).
+      ctx.fillStyle = (r + c) & 1 ? '#565667' : '#4e4e5f';
+      ctx.fillRect(x, 0, PX, PX);
+      ctx.fillStyle = 'rgba(0,0,0,0.16)';
+      for (let i = 0; i < 3; i++) {
+        const h = hash(c, r, 40 + i);
+        ctx.fillRect(x + (h % 12), (h >>> 8) % 14, 3, 1);
+      }
+      if (!wall(c, r - 1)) {
+        ctx.fillStyle = '#8b8ba3';
+        ctx.fillRect(x, 0, PX, 1);
+      }
+      if (!wall(c - 1, r)) { ctx.fillStyle = '#74748c'; ctx.fillRect(x, 0, 1, PX); }
+      if (!wall(c + 1, r)) { ctx.fillStyle = '#3c3c4a'; ctx.fillRect(x + PX - 1, 0, 1, PX); }
+      // Front face (screen tile r) when the tile south is walkable.
+      if (!wall(c, r + 1)) {
+        ctx.fillStyle = '#2d2d3a';
+        ctx.fillRect(x, PX, PX, PX * WALL_H);
+        ctx.fillStyle = '#242430';
+        for (let k = 0; k < 4; k++) ctx.fillRect(x, PX + k * 4 + 3, PX, 1);
+        ctx.fillStyle = '#34344a';
+        for (let k = 0; k < 4; k++) {
+          const off = (k + c) & 1 ? 0 : 8;
+          ctx.fillRect(x + off + 4, PX + k * 4, 1, 3);
+        }
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(x, PX + PX - 4, PX, 4);
+        ctx.fillStyle = '#6b6b82';
+        ctx.fillRect(x, PX, PX, 1);
+      }
+    } else if (ch === '"') {
+      any = true;
+      // Leaf clumps rising a little above the floor along the tile's south edge.
+      ctx.fillStyle = '#2f8a3a';
+      for (let i = 0; i < 3; i++) {
+        const h = hash(c, r, 60 + i);
+        const bx = x + 1 + i * 5 + (h & 1);
+        ctx.fillRect(bx, PX * 2 - 6 - (h >>> 4) % 3, 4, 6);
+        ctx.fillStyle = '#44b050';
+        ctx.fillRect(bx + 1, PX * 2 - 6 - (h >>> 4) % 3, 2, 1);
+        ctx.fillStyle = '#2f8a3a';
+      }
+    }
+  }
+  return any;
+}
+
+/** Draws the ground layer and the per-row tall layer (walls, bushes). Returns map queries. */
+export function drawMap(scene: Phaser.Scene, map: MapDef): MapView {
+  const view = new MapView(map);
+  const scale = map.tileSize / PX;
+
   const key = `map-${map.id}`;
   if (scene.textures.exists(key)) scene.textures.remove(key);
   const tex = scene.textures.createCanvas(key, map.cols * PX, map.rows * PX);
   if (!tex) throw new Error('Cannot create map canvas');
-  const ctx = tex.getContext();
-  for (let r = 0; r < map.rows; r++) {
-    const row = map.tiles[r] ?? '';
-    for (let c = 0; c < map.cols; c++) {
-      const colors = TILE_COLORS[row[c] ?? '#'] ?? TILE_COLORS['#']!;
-      ctx.fillStyle = colors[(r + c) & 1]!;
-      ctx.fillRect(c * PX, r * PX, PX, PX);
-    }
-  }
-  // Base floor tint (fountain area) so bases read as different from lanes.
-  for (const team of ['blue', 'red'] as const) {
-    const f = map.bases[team].fountain;
-    ctx.fillStyle = '#' + TEAM_COLOR[team].toString(16).padStart(6, '0');
-    ctx.globalAlpha = 0.25;
-    const rad = 4 * PX;
-    ctx.fillRect((f.x / map.tileSize) * PX - rad, (f.y / map.tileSize) * PX - rad, rad * 2, rad * 2);
-    ctx.globalAlpha = 1;
-  }
+  drawGround(tex.getContext(), map);
   tex.refresh();
-  const img = scene.add.image(0, 0, key).setOrigin(0, 0).setDepth(0);
-  img.setScale(map.tileSize / PX);
-  return img;
+  scene.add.image(0, 0, key).setOrigin(0, 0).setDepth(DEPTH_FLOOR).setScale(scale);
+
+  for (let r = 0; r < map.rows; r++) {
+    const rk = `map-${map.id}-row${r}`;
+    if (scene.textures.exists(rk)) scene.textures.remove(rk);
+    const rt = scene.textures.createCanvas(rk, map.cols * PX, PX * 2);
+    if (!rt) continue;
+    if (!drawRow(rt.getContext(), map, r)) {
+      rt.destroy();
+      continue;
+    }
+    rt.refresh();
+    // Row image covers screen tiles r-1 (raised top) and r (face); foot = bottom of tile r.
+    scene.add
+      .image(0, (r - WALL_H) * map.tileSize, rk)
+      .setOrigin(0, 0)
+      .setScale(scale)
+      .setDepth(tallDepth((r + 1) * map.tileSize) - 0.01);
+  }
+  return view;
 }

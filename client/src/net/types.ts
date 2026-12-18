@@ -40,6 +40,8 @@ export interface EntityView {
   statuses: readonly StatusView[];
   /** Collision radius in world px (T1.2; optional so fakes need not set it). */
   radius?: number;
+  /** Match time ms when the latest basic-attack windup started (T2.1, attack animation). 0/undefined = never. */
+  attackingAt?: number;
 }
 
 /** Render-ready hero. */
@@ -65,6 +67,8 @@ export interface HeroView extends EntityView {
   isLocal: boolean;
   /** Current move speed px/s (T1.2). */
   moveSpeed?: number;
+  /** Locked basic-attack target id ('' = none) (T2.1). */
+  attackTargetId?: string;
 }
 
 /** Persistent skill zone to draw. */
@@ -83,6 +87,18 @@ export interface ZoneView {
   endsAt: number;
 }
 
+/** Basic-attack projectile in flight (T2.1), interpolated like units. */
+export interface ProjectileView {
+  id: string;
+  ownerId: string;
+  team: Team | 'neutral';
+  x: number;
+  y: number;
+  angle: number;
+  radius: number;
+  fx: string;
+}
+
 /** Everything a frame needs. Only contains what this client is allowed to see (fog filtered server-side). */
 export interface Snapshot {
   /** Estimated current match time ms (server time + elapsed). Use it for cooldown/respawn countdowns. */
@@ -95,6 +111,8 @@ export interface Snapshot {
   zones: readonly ZoneView[];
   /** MapDef.id in play (T1.2), e.g. RIFT_MAP.id. Empty until the first state arrives. */
   mapId?: string;
+  /** Projectiles in flight (T2.1), interpolated INTERPOLATION_DELAY_MS in the past like units. */
+  projectiles?: readonly ProjectileView[];
 }
 
 /** Connected match session. Created by `joinMatch()` (T1.2). */

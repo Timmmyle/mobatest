@@ -10,8 +10,8 @@ import {
   type JoinOptions,
   type Team,
 } from '@rift/shared';
-import { HeroState, MatchState } from '../schema';
-import { World, resolveMap, type SimHero } from '../sim';
+import { HeroState, MatchState, ProjectileState } from '../schema';
+import { World, isHeroClass, resolveMap, type SimHero, type SimProjectile } from '../sim';
 
 /** Room creation options (first joinOrCreate options also land here). */
 export interface MatchRoomOptions extends JoinOptions {
@@ -48,7 +48,13 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     this.onMessage(C2S.input, (client, msg: unknown) => {
       this.world.enqueueInput(heroIdOf(client.sessionId), msg);
     });
-    // attack / cast / levelSkill / recall / buy / sell / selectHero: handled from M2 on.
+    this.onMessage(C2S.attack, (client, msg: unknown) => {
+      this.world.enqueueAttack(heroIdOf(client.sessionId), msg);
+    });
+    this.onMessage(C2S.stopAttack, (client) => {
+      this.world.enqueueStopAttack(heroIdOf(client.sessionId));
+    });
+    // cast / levelSkill / recall / buy / sell / selectHero: handled from M3 on.
     // Until then they are ignored silently (no "no handler" log spam).
     this.onMessage('*', () => {});
 
@@ -59,7 +65,8 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     const team = this.pickTeam(options?.team);
     const name = typeof options?.name === 'string' && options.name ? options.name.slice(0, 24) : `Player ${this.clients.length}`;
     const heroId = typeof options?.heroId === 'string' ? options.heroId : '';
-    const sim = this.world.addHero({ id: heroIdOf(client.sessionId), team, heroId, name });
+    const heroClass = isHeroClass(options?.devClass) ? options.devClass : undefined;
+    const sim = this.world.addHero({ id: heroIdOf(client.sessionId), team, heroId, name, ...(heroClass ? { heroClass } : {}) });
 
     const hero = new HeroState();
     hero.id = sim.id;
@@ -94,6 +101,28 @@ export class MatchRoom extends Room<{ state: MatchState }> {
       const hero = this.state.heroes.get(sim.id);
       if (hero) syncHero(hero, sim);
     }
+    this.syncProjectiles();
+    for (const e of this.world.drainEvents()) this.broadcast(e.type, e.data);
+  }
+
+  private syncProjectiles(): void {
+    const live = this.world.projectiles;
+    for (const id of [...this.state.projectiles.keys()]) {
+      if (!live.has(id)) this.state.projectiles.delete(id);
+    }
+    for (const p of live.values()) {
+      let ps = this.state.projectiles.get(p.id);
+      if (!ps) {
+        ps = new ProjectileState();
+        ps.id = p.id;
+        ps.ownerId = p.ownerId;
+        ps.team = p.team;
+        ps.radius = p.radius;
+        ps.fx = p.fx;
+        this.state.projectiles.set(p.id, ps);
+      }
+      syncProjectile(ps, p);
+    }
   }
 
   private pickTeam(preferred?: Team): Team {
@@ -125,4 +154,16 @@ function syncHero(hero: HeroState, sim: SimHero): void {
   hero.level = sim.level;
   hero.moveSpeed = sim.stats.moveSpeed;
   hero.lastInputSeq = sim.lastInputSeq;
+  hero.attackTargetId = sim.attackTargetId;
+  hero.attackingAt = sim.attackingAt;
+  hero.respawnAt = sim.respawnAt;
+  hero.kills = sim.kills;
+  hero.deaths = sim.deaths;
+  hero.assists = sim.assists;
+}
+
+function syncProjectile(ps: ProjectileState, p: SimProjectile): void {
+  ps.x = p.x;
+  ps.y = p.y;
+  ps.angle = p.angle;
 }

@@ -46,7 +46,7 @@ function run(lagMs: number, jitter: (i: number) => number) {
       const frame: ServerFrame = {
         timeMs: server.time, tick: server.time / TICK_MS, phase: 'playing', winner: '', mapId: RIFT_MAP.id,
         heroes: [hero('h_me', 'me', server.me, server.ack), hero('h_other', 'other', server.other, 0)],
-        units: [], zones: [],
+        units: [], zones: [], projectiles: [],
       };
       const arrival = Math.max(lastArrival, now + lagMs + jitter(server.time));
       lastArrival = arrival;
@@ -113,5 +113,45 @@ describe('NetCore with simulated lag', () => {
   it('returns an empty snapshot before the first frame', () => {
     const core = new NetCore('me');
     expect(core.snapshot(0)).toMatchObject({ local: null, heroes: [], phase: 'waiting' });
+  });
+});
+
+describe('NetCore – projectiles and attack fields (T2.1)', () => {
+  const frameAt = (t: number, projectiles: ServerFrame['projectiles'], me = hero('h_me', 'me', { x: 1000, y: 1000 }, 0)): ServerFrame => ({
+    timeMs: t, tick: t / TICK_MS, phase: 'playing', winner: '', mapId: RIFT_MAP.id, heroes: [me], units: [], zones: [], projectiles,
+  });
+  const proj = (x: number) => ({ id: 'p1', ownerId: 'h_me', team: 'blue' as const, x, y: 500, angle: 0, radius: 8, fx: 'basic_marksman' });
+
+  it('interpolates a projectile and keeps it until render time reaches its last sample', () => {
+    const core = new NetCore('me');
+    // server time == local time (offset 0); render time = now − 100
+    core.onFrame(frameAt(1000, [proj(100)]), 1000);
+    core.onFrame(frameAt(1050, [proj(160)]), 1050);
+    core.onFrame(frameAt(1100, [proj(220)]), 1100);
+    core.onFrame(frameAt(1150, []), 1150); // hit: removed from state
+    expect(core.snapshot(1125).projectiles).toEqual([expect.objectContaining({ id: 'p1', x: 130 })]);
+    expect(core.snapshot(1180).projectiles![0]!.x).toBeCloseTo(196, 6);
+    expect(core.snapshot(1199).projectiles).toHaveLength(1);
+    expect(core.snapshot(1201).projectiles).toHaveLength(0);
+    expect(core.snapshot(1300).projectiles).toHaveLength(0);
+  });
+
+  it('does not draw a projectile before its first sample time', () => {
+    const core = new NetCore('me');
+    core.onFrame(frameAt(1000, []), 1000);
+    core.onFrame(frameAt(1050, [proj(100)]), 1050);
+    expect(core.snapshot(1060).projectiles).toHaveLength(0); // render time 960 < 1050
+    expect(core.snapshot(1150).projectiles).toHaveLength(1);
+  });
+
+  it('exposes attackTargetId / attackingAt and faces the locked target while standing still', () => {
+    const core = new NetCore('me');
+    const me = { ...hero('h_me', 'me', { x: 1000, y: 1000 }, 0), attackTargetId: 'h_foe', attackingAt: 950 };
+    const foe = { ...hero('h_foe', 'foe', { x: 1000, y: 1200 }, 0), team: 'red' as const };
+    core.onFrame({ ...frameAt(1000, []), heroes: [me, foe] }, 1000);
+    const s = core.snapshot(1000);
+    expect(s.local!.attackTargetId).toBe('h_foe');
+    expect(s.local!.attackingAt).toBe(950);
+    expect(s.local!.facing).toBeCloseTo(Math.PI / 2, 6);
   });
 });

@@ -31,7 +31,7 @@ import { extractFrame, type HeroFrame, type ServerFrame, type StateLike } from '
 import { InterpolationSet, ServerClock } from './interpolation';
 import { DelayLine, lagFromQuery, type LagSettings } from './lag';
 import { LocalPredictor } from './prediction';
-import type { EntityView, GameNet, HeroView, Snapshot } from './types';
+import type { EntityView, GameNet, HeroView, ProjectileView, Snapshot } from './types';
 
 export interface NetOptions {
   /** Override the server URL (default: serverUrl()). */
@@ -43,7 +43,7 @@ export interface NetOptions {
 }
 
 type ConnState = 'connected' | 'reconnecting' | 'closed';
-const EMPTY_SNAPSHOT: Snapshot = { timeMs: 0, phase: 'waiting', winner: '', local: null, heroes: [], units: [], zones: [] };
+const EMPTY_SNAPSHOT: Snapshot = { timeMs: 0, phase: 'waiting', winner: '', local: null, heroes: [], units: [], zones: [], projectiles: [] };
 /** If the send loop falls this many steps behind (background tab), skip instead of bursting. */
 const MAX_CATCHUP_STEPS = 3;
 const PING_INTERVAL_MS = 2000;
@@ -53,6 +53,9 @@ export class NetCore {
   readonly predictor = new LocalPredictor();
   readonly clock = new ServerClock();
   private interp = new InterpolationSet();
+  /** Projectiles: own buffers, kept after removal until the render time reaches their last sample. */
+  private projInterp = new InterpolationSet();
+  private projSeen = new Map<string, { view: ProjectileView; firstT: number; lastT: number }>();
   private latest: ServerFrame | null = null;
   private mapId = '';
   private maps: Map<string, MapDef>;
@@ -109,6 +112,14 @@ export class NetCore {
       this.interp.push(u.id, { t: frame.timeMs, x: u.x, y: u.y, facing: u.facing });
     }
     this.interp.retain(alive);
+    for (const p of frame.projectiles) {
+      this.projInterp.push(p.id, { t: frame.timeMs, x: p.x, y: p.y, facing: p.angle });
+      const seen = this.projSeen.get(p.id);
+      if (seen) {
+        seen.view = p;
+        seen.lastT = frame.timeMs;
+      } else this.projSeen.set(p.id, { view: p, firstT: frame.timeMs, lastT: frame.timeMs });
+    }
     if (!this.localHero && this.predictor.isInitialized) this.predictor.reset();
   }
 
@@ -123,13 +134,25 @@ export class NetCore {
       const { lastInputSeq: _ack, ...view } = h;
       if (h.sessionId === this.sessionId) {
         const p = this.predictor.isInitialized && !h.dead ? this.predictor.render(nowMs) : { x: h.x, y: h.y };
-        local = { ...view, x: p.x, y: p.y, facing: this.predictor.facing ?? h.facing, isLocal: true };
+        local = { ...view, x: p.x, y: p.y, facing: this.localFacing(h, p, f), isLocal: true };
         heroes.push(local);
       } else {
         heroes.push(this.place(view, renderT));
       }
     }
     const units = f.units.map((u) => this.place(u, renderT));
+    const projectiles: ProjectileView[] = [];
+    for (const [id, e] of this.projSeen) {
+      if (renderT > e.lastT) {
+        // flown past its last server sample (hit / fizzled / removed)
+        this.projSeen.delete(id);
+        this.projInterp.delete(id);
+        continue;
+      }
+      if (renderT < e.firstT) continue; // not fired yet at render time
+      const smp = this.projInterp.sample(id, renderT);
+      projectiles.push(smp ? { ...e.view, x: smp.x, y: smp.y, angle: smp.facing } : { ...e.view });
+    }
     return {
       timeMs: serverNow,
       phase: f.phase,
@@ -139,7 +162,21 @@ export class NetCore {
       units,
       zones: f.zones,
       mapId: f.mapId,
+      projectiles,
     };
+  }
+
+  /**
+   * Local hero facing: toward the locked target while standing still (attacking), otherwise the
+   * predicted movement direction (server facing as fallback).
+   */
+  private localFacing(h: HeroFrame, pos: { x: number; y: number }, f: ServerFrame): number {
+    const still = this.move.x === 0 && this.move.y === 0;
+    if (still && h.attackTargetId) {
+      const t = f.heroes.find((o) => o.id === h.attackTargetId) ?? f.units.find((o) => o.id === h.attackTargetId);
+      if (t && !t.dead) return Math.atan2(t.y - pos.y, t.x - pos.x);
+    }
+    return this.predictor.facing ?? h.facing;
   }
 
   private place<T extends EntityView>(v: T, t: number): T {
