@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Rift Clash</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
+      #game { position: absolute; inset: 0; }
+      #net-status {
+        position: absolute; left: 8px; bottom: 8px; z-index: 10;
+        font: 12px monospace; color: #9ca3af; pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="game"></div>
+    <!-- DOM mirror of the connection status (read by Playwright; canvas text is not queryable). -->
+    <div id="net-status" data-testid="net-status">Connecting...</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

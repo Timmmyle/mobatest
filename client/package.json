@@ -1,0 +1,20 @@
+{
+  "name": "@rift/client",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@colyseus/sdk": "0.18.10",
+    "@rift/shared": "*",
+    "phaser": "3.90.0"
+  },
+  "devDependencies": {
+    "vite": "8.4.4"
+  }
+}

@@ -1,0 +1,218 @@
+/*
+ * Messages between client and server (Colyseus room messages).
+ * State (positions, HP, cooldowns...) is synced by Colyseus schema, NOT by these messages.
+ * Messages are only for player intent (C2S) and one-shot events for effects/UI (S2C).
+ */
+import type { DamageType, SkillSlot, Team, UnitKind, Vec2 } from './types/common';
+
+// ── Client → Server ──────────────────────────────────────────────────────────
+
+/** Message type names sent by the client. */
+export const C2S = {
+  input: 'input',
+  attack: 'attack',
+  stopAttack: 'stopAttack',
+  cast: 'cast',
+  levelSkill: 'levelSkill',
+  recall: 'recall',
+  buy: 'buy',
+  sell: 'sell',
+  selectHero: 'selectHero',
+} as const;
+
+/**
+ * Sent every client tick (20 Hz) and whenever keys change.
+ * `seq` increases by 1 per message; the server acks the last applied seq in HeroState.lastInputSeq.
+ */
+export interface InputMsg {
+  seq: number;
+  /** WASD direction, normalized (length 0 or 1). */
+  move: Vec2;
+  /** Cursor position in world px. */
+  aim: Vec2;
+}
+
+/**
+ * Left click. `targetId` = clicked enemy (lock target, auto-approach).
+ * `point` only = clicked ground → server attacks the enemy nearest `point` within BASIC_ATTACK_PICK_RADIUS.
+ * Holding the button re-sends this every ~200ms.
+ */
+export interface AttackMsg {
+  targetId?: string;
+  point?: Vec2;
+}
+
+/** Release lock / stop auto-attacking. */
+export type StopAttackMsg = Record<string, never>;
+
+/** Cast a skill toward `point` (cursor, world px). `targetId` for unit-targeted skills if hovered. */
+export interface CastMsg {
+  slot: SkillSlot;
+  point: Vec2;
+  targetId?: string;
+}
+
+/** Ctrl+1/2/3. */
+export interface LevelSkillMsg {
+  slot: SkillSlot;
+}
+
+/** B. */
+export type RecallMsg = Record<string, never>;
+
+export interface BuyMsg {
+  itemId: string;
+}
+
+/** Sell the item in inventory slot 0..ITEM_SLOTS−1. */
+export interface SellMsg {
+  slot: number;
+}
+
+/** Hero select phase. */
+export interface SelectHeroMsg {
+  heroId: string;
+}
+
+/** Map of client message type → payload. */
+export interface ClientMessages {
+  input: InputMsg;
+  attack: AttackMsg;
+  stopAttack: StopAttackMsg;
+  cast: CastMsg;
+  levelSkill: LevelSkillMsg;
+  recall: RecallMsg;
+  buy: BuyMsg;
+  sell: SellMsg;
+  selectHero: SelectHeroMsg;
+}
+
+/** Options sent in joinOrCreate(ROOM_MATCH, options). */
+export interface JoinOptions {
+  name?: string;
+  heroId?: string;
+  /** Preferred team; server may override to balance. */
+  team?: Team;
+}
+
+// ── Server → Client events ───────────────────────────────────────────────────
+
+/** Event type names sent by the server. */
+export const S2C = {
+  damage: 'damage',
+  heal: 'heal',
+  death: 'death',
+  respawn: 'respawn',
+  levelUp: 'levelUp',
+  gold: 'gold',
+  castFx: 'castFx',
+  castFailed: 'castFailed',
+  announce: 'announce',
+  gameOver: 'gameOver',
+} as const;
+
+/** Damage number / hit flash. Sent to clients that can see the target. */
+export interface DamageEvent {
+  sourceId: string;
+  targetId: string;
+  /** Post-mitigation amount (including shield absorbed). */
+  amount: number;
+  /** Part absorbed by shields. */
+  absorbed: number;
+  damageType: DamageType;
+  source: 'basic' | 'skill' | 'dot' | 'tower' | 'minion' | 'monster';
+  x: number;
+  y: number;
+}
+
+export interface HealEvent {
+  targetId: string;
+  amount: number;
+  x: number;
+  y: number;
+}
+
+export interface DeathEvent {
+  unitId: string;
+  unitKind: UnitKind;
+  killerId?: string;
+  /** Allied heroes who damaged the victim in the last 10s (excluding killer). */
+  assistIds: string[];
+  /** Heroes only: match time (ms) when the hero respawns. */
+  respawnAt?: number;
+}
+
+export interface RespawnEvent {
+  unitId: string;
+  x: number;
+  y: number;
+}
+
+export interface LevelUpEvent {
+  heroId: string;
+  level: number;
+}
+
+/** Floating "+20" gold. Only sent to the owning client. */
+export interface GoldEvent {
+  heroId: string;
+  amount: number;
+  reason: 'minion' | 'hero' | 'tower' | 'monster' | 'passive' | 'sell';
+}
+
+/**
+ * Visual of a skill block. One event per executed action that needs a visual.
+ * The client draws a placeholder per `kind` (same names as SkillAction.kind) and `fx`.
+ */
+export interface CastFxEvent {
+  casterId: string;
+  skillId: string;
+  slot: SkillSlot | 0; // 0 = basic attack / passive
+  kind: string;
+  fx?: string;
+  from: Vec2;
+  to?: Vec2;
+  radius?: number;
+  /** Cone angle (deg) or line width depending on kind. */
+  angleDeg?: number;
+  width?: number;
+  /** Lifetime of the visual, ms. */
+  durationMs?: number;
+  /** Projectile speed px/s for client-side extrapolation. */
+  speed?: number;
+}
+
+export type CastFailReason = 'cooldown' | 'notLearned' | 'silenced' | 'stunned' | 'rooted' | 'noTarget' | 'dead' | 'busy';
+
+/** Only sent to the caster. */
+export interface CastFailedEvent {
+  slot: SkillSlot;
+  reason: CastFailReason;
+}
+
+/** Big screen banner (first blood, boss spawned, tower destroyed...). */
+export interface AnnounceEvent {
+  kind: 'firstBlood' | 'kill' | 'towerDestroyed' | 'bossSpawned' | 'bossKilled' | 'buffTaken';
+  team?: Team;
+  actorId?: string;
+  targetId?: string;
+}
+
+export interface GameOverEvent {
+  winner: Team;
+  durationMs: number;
+}
+
+/** Map of server event type → payload. */
+export interface ServerEvents {
+  damage: DamageEvent;
+  heal: HealEvent;
+  death: DeathEvent;
+  respawn: RespawnEvent;
+  levelUp: LevelUpEvent;
+  gold: GoldEvent;
+  castFx: CastFxEvent;
+  castFailed: CastFailedEvent;
+  announce: AnnounceEvent;
+  gameOver: GameOverEvent;
+}

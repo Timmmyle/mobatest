@@ -1,0 +1,149 @@
+# Rift Clash – Game Design (bản chốt v1)
+
+MOBA 2D top-down, pixel art, 3v3 online trên trình duyệt. Tài liệu này là **nguồn sự thật** cho mọi agent. Muốn đổi thiết kế → sửa file này trước, rồi mới sửa code.
+
+---
+
+## 1. Bối cảnh – 5 thế giới
+
+| Thế giới (id) | Phong cách | Màu chủ đạo (hex gợi ý) |
+|---|---|---|
+| Ánh Sáng (`light`) | Hiệp sĩ, thánh quang, học viện | `#F2C94C` vàng, `#FFFFFF`, `#2F80ED` |
+| Đông Phương (`east`) | Kiếm hiệp, ninja, đạo sĩ | `#C0392B` đỏ son, `#16A085` ngọc, `#1B1B1B` |
+| Thành phố Máy (`machine`) | Robot, súng năng lượng | `#7F8C8D` thép, `#00E5FF` cyan, `#FF8A00` cam |
+| Rừng Hoang (`wild`) | Bộ lạc, thú, golem, elf | `#27AE60` lá, `#8D6E63` nâu, `#E1B866` |
+| Vực Thẳm (`abyss`) | Quỷ, chiêu hồn, bóng tối | `#8E44AD` tím, `#111111`, `#8B0000` |
+
+## 2. Đồ họa (pixel art)
+
+- Tile 16×16 art, render ×3 → **1 tile = 48 world px**. Đơn vị trong code = world px.
+- Tướng 32×32 (tank 40×40), lính 16–24, boss 64×64. 4 hướng (trái = lật phải).
+- Animation: idle 4, walk 6, attack 4, cast 4, death 6 frame.
+- Đội: vòng dưới chân + thanh máu (Xanh `#3B82F6` / Đỏ `#EF4444`). Chiêu địch viền đỏ.
+- Giai đoạn đầu: **placeholder** = hình tròn/khối màu theo thế giới + chữ cái đầu tên tướng. Asset pixel thật thay sau, không đổi logic.
+- Phaser config: `pixelArt: true`, `roundPixels: true`.
+
+## 3. Điều khiển
+
+| Phím | Chức năng |
+|---|---|
+| W A S D | Di chuyển (8 hướng) |
+| Chuột | Ngắm hướng |
+| Chuột trái | Đánh thường: click địch → khóa mục tiêu, tự áp sát trong tầm; click chỗ trống → đánh địch gần con trỏ nhất trong bán kính 120px |
+| Giữ chuột trái | Đánh liên tục |
+| 1 / 2 / 3 | Tung chiêu về phía con trỏ (3 = chiêu cuối) |
+| Ctrl + 1/2/3 | Nâng bậc chiêu |
+| B | Về nhà (kênh 5s, trúng đòn/di chuyển là hủy) |
+| P | Cửa hàng (chỉ khi ở nhà) |
+| Tab | Bảng điểm |
+| Space | Khóa/bỏ khóa camera |
+
+Chế độ tung chiêu (cài đặt): **Quick cast** (mặc định) hoặc **Hold to aim** (giữ hiện chỉ báo, thả để tung).
+Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay nhanh (≥ 900 px/s) vì WASD dễ né.
+
+## 4. Cơ chế cốt lõi
+
+- **Không mana**, chỉ hồi chiêu.
+- **Cấp 1–10**, mỗi cấp +1 điểm chiêu. Chiêu 1: 4 bậc, chiêu 2: 4 bậc, chiêu 3 (ult): 2 bậc, mở ở cấp 4 và 8. Cấp 1 tự có 1 điểm.
+- XP tích lũy để lên cấp: `[0, 280, 660, 1140, 1720, 2400, 3180, 4060, 5040, 6120]` (cấp 1→10).
+- XP nhận: lính cận 60, lính xa 30 (chia đều tướng phe mình trong bán kính 1400px); quái rừng 80–150; boss 400 cả đội; hạ tướng `150 + 40 × max(0, cấpĐịch − cấpMình)`.
+- **Vàng**: khởi đầu 500, +2/giây; lính 20 (cận) / 15 (xa) – chỉ người kết liễu; hạ tướng 300; trụ 150 cả đội.
+- **Trang bị**: ~12 món, tối đa 3 ô, mua khi ở nhà (bán kính 600px quanh nhà chính).
+- **Sát thương**: vật lý giảm theo giáp, phép giảm theo kháng phép: `dmg × 100 / (100 + resist)`.
+- **Hồi sinh**: `6s + 2s × cấp`.
+- **Khống chế**: stun, root, slow, silence, knockback, pull, taunt. Đỡ đòn giảm 15% thời gian khống chế.
+
+### Chỉ số gốc theo hệ (cấp 1 / mỗi cấp thêm)
+
+| Hệ | HP | Công (AD) | Giáp | Kháng phép | Tốc đánh | Tầm | Tốc chạy |
+|---|---|---|---|---|---|---|---|
+| Đỡ đòn `tank` | 650 / +95 | 55 / +3 | 35 / +4 | 32 / +2 | 0.65 | 125 | 330 |
+| Đấu sĩ `fighter` | 580 / +85 | 62 / +4 | 30 / +3.5 | 30 / +1.5 | 0.70 | 135 | 340 |
+| Sát thủ `assassin` | 520 / +75 | 66 / +4 | 25 / +3 | 30 / +1.5 | 0.72 | 125 | 350 |
+| Pháp sư `mage` | 500 / +70 | 50 / +3 | 20 / +3 | 30 / +1 | 0.65 | 500 | 330 |
+| Xạ thủ `marksman` | 500 / +75 | 60 / +3 | 22 / +3 | 30 / +1 | 0.68 | 550 | 335 |
+
+Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/giây.
+
+### Đặc tính hệ
+
+| Hệ | Đặc tính |
+|---|---|
+| Đỡ đòn | −15% thời gian bị khống chế |
+| Đấu sĩ | Đánh thường hồi 3% máu đã mất |
+| Sát thủ | Ra khỏi giao tranh 3s → +20% tốc chạy |
+| Pháp sư | Chiêu trúng tướng giảm 0.5s hồi chiêu các chiêu khác |
+| Xạ thủ | +4% tốc đánh mỗi cấp |
+
+## 5. Bản đồ 3v3
+
+- Kích thước ~ 90×60 tile (4320×2880 px). Đối xứng tâm.
+- 2 đường (trên, dưới), mỗi đường 2 trụ mỗi phe + nhà chính có 1 trụ bảo vệ riêng.
+- Lính: mỗi 30s, mỗi đường 3 cận + 1 xa. Đi theo waypoint, đánh mục tiêu gần nhất.
+- Rừng giữa: 4 bãi quái thường (hồi 60s), Buff Đỏ, Buff Xanh (hồi 120s, buff 90s), **Boss Vết Nứt** (xuất hiện phút 8, hồi 240s).
+  - Buff Đỏ: đánh thường thiêu đốt + làm chậm 15%.
+  - Buff Xanh: −20% hồi chiêu.
+  - Boss: đội hạ được nhận 1 "Sứ giả Vết Nứt" đẩy đường giữa hai lane trong 60s.
+- Bụi cỏ: ở trong bụi thì địch ngoài bụi không thấy.
+- Sương mù: mỗi phe chỉ thấy vùng trong tầm nhìn của tướng (1200px), lính (800px), trụ (1000px) phe mình.
+- Thắng: phá nhà chính địch.
+
+### Chỉ số công trình / lính (gợi ý, tinh chỉnh sau)
+
+| Đối tượng | HP | Sát thương | Tầm | Ghi chú |
+|---|---|---|---|---|
+| Trụ ngoài | 3000 | 150 (+25%/đòn liên tiếp vào tướng) | 700 | Ưu tiên lính, chuyển sang tướng nếu tướng đó đánh tướng phe trụ |
+| Trụ trong | 3500 | 170 | 700 | Chỉ đánh được khi trụ ngoài cùng đường đã vỡ |
+| Nhà chính | 5000 | – | – | Chỉ đánh được khi trụ nhà vỡ |
+| Lính cận | 450 | 12 | 110 | Tốc chạy 300 |
+| Lính xa | 300 | 22 | 500 | Tốc chạy 300 |
+
+## 6. Tướng – 15 tướng, 5 hệ × 3
+
+Chiêu đánh số **1 / 2 / 3** (3 = ult). Mỗi tướng có nội tại.
+
+### Đỡ đòn
+| id | Tên (thế giới) | Nội tại | 1 | 2 | 3 (ult) |
+|---|---|---|---|---|---|
+| `gorrum` | Gorrum – Golem đá (wild) | Đứng yên 2s → khiên đá 8% máu tối đa | Ném đá, choáng 0.75s | Hóa đá: khiên lớn, −30% tốc chạy 3s | Động đất: choáng mọi địch quanh mình (r=300) 1.25s |
+| `atlas7` | Atlas-7 – Robot hộ vệ (machine) | Đòn thứ 4 choáng 0.5s | Móc kéo: kéo địch đầu tiên trúng | Lá chắn năng lượng phía trước chặn đạn 3s | Ép xung: lao 700px, hất tung địch trên đường 1s |
+| `thietnguu` | Thiết Ngưu – Võ tăng (east) | Đồng minh trong 500px +10 giáp | Kim chung tráo: khiên + khiêu khích địch r=250 1s | Húc 350px, đẩy lùi | Sư tử hống: câm lặng r=400 1.5s |
+
+### Đấu sĩ
+| id | Tên | Nội tại | 1 | 2 | 3 |
+|---|---|---|---|---|---|
+| `aldric` | Aldric – Hiệp sĩ thánh (light) | Đòn thứ 3 +50% sát thương | Chém vòng cung (nón 100°, 250px) | Lướt 300px + khiên nhỏ | Phán xét: nhảy lên mục tiêu, sát thương + 25% máu đã mất của mục tiêu |
+| `ragna` | Ragna – Thợ săn bộ lạc (wild) | Trúng cùng mục tiêu liên tiếp +8% sát thương/lần (tối đa 5) | Đâm giáo thẳng 450px | Xoay giáo, làm chậm 30% r=250 | Phóng lao 900px rồi lao tới chỗ giáo cắm |
+| `kharzul` | Kharzul – Kiếm quỷ (abyss) | Càng ít máu đánh càng nhanh (tối đa +60% tốc đánh) | Chém hút máu 40% | Gầm: hồi máu theo số địch trong r=350 | Bất tử 3s (máu không xuống dưới 1) |
+
+### Sát thủ
+| id | Tên | Nội tại | 1 | 2 | 3 |
+|---|---|---|---|---|---|
+| `kage` | Kage – Ninja (east) | Đánh từ phía sau +20% | Phi tiêu thẳng 700px | Ẩn thân 2s (+15% tốc chạy) | Ám sát: dịch chuyển sau lưng mục tiêu (tầm 600), ×2 nếu mục tiêu < 30% máu |
+| `vesk` | Vesk – Bóng ma (abyss) | Đứng trong bụi hồi 1% máu/giây | Vuốt bóng tối (nón ngắn) | Blink 400px; hạ gục tướng → hồi ngay | Màn đêm: vùng r=500 6s, địch trong vùng mất tầm nhìn, Vesk +30% tốc chạy |
+| `ion` | Ion – Android sát thủ (machine) | Đánh thường gắn dấu, 3 dấu → sát thương phép thêm | Lưỡi laser xuyên mục tiêu 600px | Đặt bẫy vô hình, trói 1s (tối đa 2 bẫy) | Quá tải: đánh dấu, 3s sau nổ thêm 30% tổng sát thương đã gây |
+
+### Pháp sư
+| id | Tên | Nội tại | 1 | 2 | 3 |
+|---|---|---|---|---|---|
+| `pyra` | Pyra – Hỏa pháp sư (light) | Chiêu thiêu đốt 2% máu tối đa/giây trong 3s | Cầu lửa 800px, nổ r=120 | Tường lửa 400px, 4s | Thiên thạch: rơi sau 1s, r=250, sát thương rất lớn |
+| `nguyetco` | Nguyệt Cơ – Băng pháp sư (east) | Làm chậm cộng dồn, 3 lần → đóng băng 1s | Băng tiễn làm chậm 25% | Vòng băng r=200, đóng băng sau 1s | Bão tuyết r=450, 4s, chậm 40% + sát thương liên tục |
+| `morghul` | Mor'Ghul – Chiêu hồn sư (abyss) | Lính địch chết gần (r=500) → hồi 2% máu | Hút hồn: sát thương + hồi 50% | Gọi 2 xương binh 10s | Lời nguyền r=350, 5s sát thương theo thời gian; địch chết trong vùng → xương binh phe mình |
+
+### Xạ thủ
+| id | Tên | Nội tại | 1 | 2 | 3 |
+|---|---|---|---|---|---|
+| `elara` | Elara – Cung thủ elf (wild) | Trong rừng +15% tốc chạy | Mưa tên r=220 | Nhảy lùi 350px + 25% tốc chạy 2s | Tên rừng thiêng: bay 2500px, trói mục tiêu đầu tiên 1.5s |
+| `rex` | Rex – Lính đánh thuê (machine) | Mỗi 5 phát → phát sau bắn chùm | Bắn chùm hình nón 450px | Lựu đạn đẩy lùi r=180 | Súng máy: đứng yên xả 3s (×4 tốc đánh, −40% sát thương mỗi viên) |
+| `lumen` | Lumen – Xạ thủ thánh quang (light) | Đánh thường hồi 2% máu cho đồng minh gần nhất (r=500) | Tia sáng xuyên 900px | Ấn thánh: +30% tốc đánh bản thân & đồng minh r=500, 4s | Phán quyết: tụ 1.5s, tia sáng 4000px |
+
+Nguyên tắc cân bằng: mỗi hệ có 1 tướng dễ chơi, 1 tướng chuyên biệt, 1 tướng khó nhưng thưởng lớn.
+Số liệu sát thương/hồi chiêu chi tiết nằm trong `shared/src/heroes/*.ts` (agent nội dung điền).
+
+## 7. Online
+
+- Server có thẩm quyền: Node.js + Colyseus, tick **20 Hz** (50ms).
+- Client gửi input, server tính, gửi state. Client nội suy thực thể khác (trễ 100ms), đoán trước di chuyển của chính mình và đối chiếu lại.
+- Sảnh → phòng 6 chỗ → chọn tướng (không trùng trong đội, 30s) → trận. Bot lấp chỗ trống.
+- Mất kết nối: giữ chỗ 60s.
+- Sương mù lọc ở server: client không nhận thực thể nằm ngoài tầm nhìn phe mình.
