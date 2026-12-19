@@ -37,7 +37,7 @@ export class BootScene extends Phaser.Scene {
     void this.start(label, join);
   }
 
-  private async start(label: Phaser.GameObjects.Text, menuJoin: JoinOptions | undefined): Promise<void> {
+  private async start(label: Phaser.GameObjects.Text, menuJoin: (JoinOptions & { roomCode?: string }) | undefined): Promise<void> {
     const dev = parseDevJoin(location.search, (id) => !!getHero(id));
     const joinMatch = (netNs as { joinMatch?: JoinMatch }).joinMatch;
     const realMap = (sharedNs as { RIFT_MAP?: MapDef }).RIFT_MAP;
@@ -66,7 +66,9 @@ export class BootScene extends Phaser.Scene {
         net = new FakeGameNet(map, menuJoin?.heroId ?? dev.heroId);
       }
     } catch (err: unknown) {
-      const msg = `Kết nối thất bại: ${String(err)}`;
+      const msg = menuJoin?.roomCode && /not found|locked|full|maxClients/i.test(String(err))
+        ? `Không vào được phòng ${menuJoin.roomCode}: phòng không tồn tại hoặc đã đầy.`
+        : `Kết nối thất bại: ${String(err)}`;
       label.setText(msg);
       setStatus(`Connection failed: ${String(err)}`);
       if (menuJoin) {
@@ -80,6 +82,7 @@ export class BootScene extends Phaser.Scene {
     setStatus(`Connected to room ${net.roomId}${warn}`);
     this.registry.set('net', net);
     this.registry.set('map', map);
-    this.scene.start('Game');
+    // custom room: wait in the lobby (it moves on to the match by itself once the host starts)
+    this.scene.start(menuJoin?.lobby || menuJoin?.roomCode ? 'Lobby' : 'Game');
   }
 }

@@ -158,7 +158,7 @@ export type ProjectileState = SchemaType<typeof ProjectileState>;
 /** Root state of a MatchRoom. */
 export const MatchState = schema(
   {
-    /** 'waiting' | 'heroSelect' | 'playing' | 'ended' */
+    /** 'waiting' | 'lobby' (custom room, before the host starts) | 'heroSelect' | 'playing' | 'ended' */
     phase: t.string().default('waiting'),
     /** Match time in ms (advances TICK_MS per tick while playing). */
     timeMs: t.number().default(0),
@@ -173,6 +173,8 @@ export const MatchState = schema(
     units: t.map(UnitState).view(),
     /** Gated per item like units: enemy zones only in vision, hiddenFromEnemies zones never. */
     zones: t.map(ZoneState).view(),
+    /** Custom room: sessionId of the host (may add bots and start); '' in other rooms. */
+    hostId: t.string().default(''),
     /** MapDef.id of the map in play (T1.1); the client resolves it for prediction. */
     mapId: t.string().default(''),
     /** Projectiles in flight keyed by id (T2.1). */

@@ -11,6 +11,7 @@ export interface ServerFrame {
   phase: Snapshot['phase'];
   winner: Team | '';
   mapId: string;
+  hostId?: string;
   heroes: HeroFrame[];
   units: EntityView[];
   zones: ZoneView[];
@@ -107,6 +108,7 @@ export interface StateLike {
   tick: number;
   winner: string;
   mapId?: string;
+  hostId?: string;
   heroes?: Iter<HeroLike>;
   units?: Iter<UnitLike>;
   zones?: Iter<ZoneLike>;
@@ -258,9 +260,10 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
   return {
     timeMs: state.timeMs,
     tick: state.tick,
-    phase: (['waiting', 'heroSelect', 'playing', 'ended'].includes(state.phase) ? state.phase : 'waiting') as Snapshot['phase'],
+    phase: (['waiting', 'lobby', 'heroSelect', 'playing', 'ended'].includes(state.phase) ? state.phase : 'waiting') as Snapshot['phase'],
     winner: (state.winner || '') as Team | '',
     mapId: state.mapId ?? '',
+    hostId: state.hostId ?? '',
     heroes,
     units,
     zones,

@@ -186,7 +186,10 @@ export type ConnState = 'connected' | 'reconnecting' | 'closed';
 export interface Snapshot {
   /** Estimated current match time ms (server time + elapsed). Use it for cooldown/respawn countdowns. */
   timeMs: number;
-  phase: 'waiting' | 'heroSelect' | 'playing' | 'ended';
+  /** 'lobby' = custom room waiting for its host to start (nothing moves yet). */
+  phase: 'waiting' | 'lobby' | 'heroSelect' | 'playing' | 'ended';
+  /** Custom room: sessionId of the host ('' in other rooms). */
+  hostId?: string;
   winner: Team | '';
   local: HeroView | null;
   /** Heroes this client can see. Enemies the server hides (fog, bush, stealth) are absent: see `roster`. */
@@ -226,6 +229,8 @@ export interface GameNet {
   buy(itemId: string): void;
   sell(slot: number): void;
   selectHero(heroId: string): void;
+  /** Custom room lobby actions (only Colyseus rooms have a lobby; fakes may omit it). */
+  lobby?(action: LobbyAction): void;
 
   /** Subscribe to a server event. Returns an unsubscribe function. */
   on<K extends keyof ServerEvents>(type: K, cb: (event: ServerEvents[K]) => void): () => void;
@@ -257,4 +262,11 @@ export interface DevCommands {
 }
 
 /** Factory implemented by net/ in T1.2: `joinMatch(options)` → GameNet. */
-export type JoinMatch = (options?: JoinOptions) => Promise<GameNet>;
+export type JoinMatch = (options?: JoinOptions & { roomCode?: string }) => Promise<GameNet>;
+
+/** What a player can do in a custom room lobby (host only, except setTeam). */
+export type LobbyAction =
+  | { type: 'addBot'; team: Team }
+  | { type: 'removeBot'; team: Team }
+  | { type: 'setTeam'; team: Team }
+  | { type: 'start'; fillBots: boolean };

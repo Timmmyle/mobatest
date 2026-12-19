@@ -3,6 +3,7 @@ import { BootScene } from './scenes/BootScene';
 import { MenuScene } from './scenes/MenuScene';
 import { HeroSelectScene } from './scenes/HeroSelectScene';
 import { GameScene } from './scenes/GameScene';
+import { LobbyScene } from './scenes/LobbyScene';
 import { HudScene } from './ui/HudScene';
 import { audio } from './audio';
 
@@ -19,5 +20,5 @@ new Phaser.Game({
     width: window.innerWidth,
     height: window.innerHeight,
   },
-  scene: [BootScene, MenuScene, HeroSelectScene, GameScene, HudScene],
+  scene: [BootScene, MenuScene, HeroSelectScene, LobbyScene, GameScene, HudScene],
 });

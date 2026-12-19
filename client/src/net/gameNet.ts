@@ -31,7 +31,7 @@ import { extractFrame, type HeroFrame, type ServerFrame, type StateLike } from '
 import { InterpolationSet, ServerClock } from './interpolation';
 import { DelayLine, lagFromQuery, type LagSettings } from './lag';
 import { LocalPredictor } from './prediction';
-import type { ConnState, DevCommands, EntityView, GameNet, HeroView, ProjectileView, Snapshot } from './types';
+import type { ConnState, DevCommands, EntityView, GameNet, HeroView, LobbyAction, ProjectileView, Snapshot } from './types';
 
 export interface NetOptions {
   /** Override the server URL (default: serverUrl()). */
@@ -184,6 +184,7 @@ export class NetCore {
       units,
       zones: f.zones,
       mapId: f.mapId,
+      hostId: f.hostId ?? '',
       projectiles,
       roster: f.roster ?? [],
     };
@@ -313,6 +314,22 @@ class ColyseusGameNet implements GameNet {
   selectHero(heroId: string): void {
     this.send(C2S.selectHero, { heroId });
   }
+  lobby(action: LobbyAction): void {
+    switch (action.type) {
+      case 'addBot':
+        this.send(C2S.lobbyAddBot, { team: action.team });
+        break;
+      case 'removeBot':
+        this.send(C2S.lobbyRemoveBot, { team: action.team });
+        break;
+      case 'setTeam':
+        this.send(C2S.lobbySetTeam, { team: action.team });
+        break;
+      case 'start':
+        this.send(C2S.lobbyStart, { fillBots: action.fillBots });
+        break;
+    }
+  }
 
   on<K extends keyof ServerEvents>(type: K, cb: (event: ServerEvents[K]) => void): () => void {
     let set = this.listeners.get(type);
@@ -403,11 +420,17 @@ class ColyseusGameNet implements GameNet {
  * Joins (or creates) a match and returns the GameNet scenes use.
  * Lag simulation: open the page with ?lag=100 (one-way ms, both directions) and optionally &jitter=30.
  */
-export async function joinMatch(options: JoinOptions & NetOptions = {}): Promise<GameNet> {
+export async function joinMatch(options: JoinOptions & NetOptions & { roomCode?: string } = {}): Promise<GameNet> {
   const { serverUrl: url, lag, maps, ...join } = options;
   const client = new Client(url ?? serverUrl());
-  // Bot matches are private and always fresh; online play shares the public room.
-  const room = join.fillBots ? await client.create(ROOM_MATCH, join) : await client.joinOrCreate(ROOM_MATCH, join);
+  // Bot matches and custom rooms are private and always fresh; a room code joins that room;
+  // online play shares the public room.
+  const { roomCode, ...opts } = join;
+  const room = roomCode
+    ? await client.joinById(roomCode, opts)
+    : opts.fillBots || opts.lobby
+      ? await client.create(ROOM_MATCH, opts)
+      : await client.joinOrCreate(ROOM_MATCH, opts);
   const settings = lag ?? lagFromQuery(typeof location !== 'undefined' ? location.search : '');
   return new ColyseusGameNet(room, settings, maps ?? []);
 }

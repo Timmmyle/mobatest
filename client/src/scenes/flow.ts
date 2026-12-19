@@ -8,10 +8,12 @@ export function leaveToMenu(scene: Phaser.Scene): void {
   if (net) void net.leave().catch(() => undefined);
   scene.registry.remove('net');
   scene.registry.remove('join');
+  scene.registry.remove('roomCode');
   uiState.overUi = false;
   uiState.modal = false;
   const mgr = scene.scene;
   mgr.stop('Hud');
   mgr.stop('Game');
+  mgr.stop('Lobby');
   mgr.start('Menu');
 }

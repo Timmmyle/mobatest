@@ -5,7 +5,13 @@ import { Backdrop } from '../ui/backdrop';
 import { hasSavedProfile, loadProfile, NAME_MAX, sanitizeName, saveProfile } from '../ui/profile';
 import { FONT, label, makeButton, makePanel, makeSettingsBlock, PAL } from '../ui/widgets';
 
-export type PlayMode = 'bots' | 'online';
+/** 'room' = custom room with friends (create one, or join one by code: registry 'roomCode'). */
+export type PlayMode = 'bots' | 'online' | 'room';
+
+/** Room codes as the server makes them (MatchRoom.roomCode): letters and digits, upper case. */
+export function normalizeRoomCode(raw: string): string {
+  return raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+}
 
 /** Main menu: title, player name, "play with bots" / "play online" (both go through hero select), settings. */
 export class MenuScene extends Phaser.Scene {
@@ -13,6 +19,7 @@ export class MenuScene extends Phaser.Scene {
   private root: Phaser.GameObjects.Container | null = null;
   private overlay: Phaser.GameObjects.Container | null = null;
   private nameInput: HTMLInputElement | null = null;
+  private codeInput: HTMLInputElement | null = null;
   private title!: Phaser.GameObjects.Text;
 
   constructor() {
@@ -33,11 +40,13 @@ export class MenuScene extends Phaser.Scene {
     kb.on('keydown-ENTER', () => {
       if (!this.overlay) this.go('bots');
     });
-    kb.on('keydown-ESC', () => this.closeSettings());
+    kb.on('keydown-ESC', () => this.closeOverlay());
     this.events.once('shutdown', () => {
       this.scale.off('resize', onResize);
       this.nameInput?.remove();
       this.nameInput = null;
+      this.codeInput?.remove();
+      this.codeInput = null;
       this.backdrop.destroy();
       this.root = null;
       this.overlay = null;
@@ -74,6 +83,8 @@ export class MenuScene extends Phaser.Scene {
     this.root?.destroy();
     this.overlay?.destroy();
     this.overlay = null;
+    this.codeInput?.remove();
+    this.codeInput = null;
     if (this.nameInput) this.nameInput.style.display = '';
     const w = this.scale.width;
     const h = this.scale.height;
@@ -103,8 +114,9 @@ export class MenuScene extends Phaser.Scene {
     const bh = 52;
     const bots = makeButton(this, cx, by + 62, bw, bh, 'Chơi với bot', () => this.go('bots'), { primary: true, size: 22 });
     const online = makeButton(this, cx, by + 62 + 66, bw, bh, 'Chơi online', () => this.go('online'), { size: 22 });
-    const settings = makeButton(this, cx, by + 62 + 132, bw, bh, 'Cài đặt', () => this.openSettings(), { size: 22 });
-    root.add([...bots.objs, ...online.objs, ...settings.objs]);
+    const room = makeButton(this, cx, by + 62 + 132, bw, bh, 'Chơi cùng bạn', () => this.openRoom(), { size: 22 });
+    const settings = makeButton(this, cx, by + 62 + 198, bw, bh, 'Cài đặt', () => this.openSettings(), { size: 22 });
+    root.add([...bots.objs, ...online.objs, ...room.objs, ...settings.objs]);
     root.add(label(this, cx, h - 44, 'Enter: chơi với bot  ·  M: tắt/bật tiếng  ·  Trong trận: Esc mở menu', 13, PAL.dim));
     const notice = this.registry.get('menuNotice') as string | undefined;
     if (notice) {
@@ -115,9 +127,11 @@ export class MenuScene extends Phaser.Scene {
     this.tweens.add({ targets: this.title, scale: { from: 1, to: 1.03 }, duration: 1600, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
   }
 
-  private go(mode: PlayMode): void {
+  private go(mode: PlayMode, roomCode?: string): void {
     if (this.nameInput) saveProfile({ name: sanitizeName(this.nameInput.value) });
     this.registry.set('playMode', mode);
+    if (roomCode) this.registry.set('roomCode', roomCode);
+    else this.registry.remove('roomCode');
     this.scene.start('HeroSelect');
   }
 
@@ -133,17 +147,86 @@ export class MenuScene extends Phaser.Scene {
     const shade = this.add.rectangle(cx, cy, w, h, 0x000000, 0.6).setInteractive();
     const panel = makePanel(this, cx, cy, pw, ph);
     const block = makeSettingsBlock(this, cx, cy - ph / 2 + 70, pw - 60);
-    const close = makeButton(this, cx, cy + ph / 2 - 40, 160, 40, 'Đóng', () => this.closeSettings(), { size: 18 });
+    const close = makeButton(this, cx, cy + ph / 2 - 40, 160, 40, 'Đóng', () => this.closeOverlay(), { size: 18 });
     c.add([shade, panel, label(this, cx, cy - ph / 2 + 30, 'Cài đặt', 24, '#fde047'), ...block.objs, ...close.objs]);
     this.overlay = c;
     if (this.nameInput) this.nameInput.style.display = 'none';
   }
 
-  private closeSettings(): void {
+  private closeOverlay(): void {
     if (!this.overlay) return;
     this.overlay.destroy();
     this.overlay = null;
+    this.codeInput?.remove();
+    this.codeInput = null;
     if (this.nameInput) this.nameInput.style.display = '';
+  }
+
+  /** "Play with friends": create a custom room (lobby with bots), or join one by its code. */
+  private openRoom(): void {
+    if (this.overlay) return;
+    const w = this.scale.width;
+    const h = this.scale.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const pw = 440;
+    const ph = 380;
+    const c = this.add.container(0, 0).setDepth(20);
+    const shade = this.add.rectangle(cx, cy, w, h, 0x000000, 0.6).setInteractive();
+    const panel = makePanel(this, cx, cy, pw, ph);
+    const top = cy - ph / 2;
+    const create = makeButton(this, cx, top + 100, 300, 48, 'Tạo phòng mới', () => this.go('room'), { primary: true, size: 20 });
+    const err = label(this, cx, top + 256, '', 14, PAL.danger);
+    const join = makeButton(this, cx, top + 290, 300, 44, 'Vào phòng', () => this.joinByCode(err), { size: 20 });
+    const close = makeButton(this, cx, top + ph - 36, 160, 40, 'Đóng', () => this.closeOverlay(), { size: 18 });
+    c.add([
+      shade, panel,
+      label(this, cx, top + 34, 'Chơi cùng bạn', 24, '#fde047'),
+      ...create.objs,
+      label(this, cx, top + 140, 'Bạn là chủ phòng: thêm bot, rồi bấm Bắt đầu', 13, PAL.dim),
+      label(this, cx, top + 180, 'Hoặc nhập mã phòng của bạn bè:', 15, PAL.text),
+      err, ...join.objs, ...close.objs,
+    ]);
+    this.overlay = c;
+    if (this.nameInput) this.nameInput.style.display = 'none';
+    this.codeInput = this.createCodeInput(cx, top + 218, () => this.joinByCode(err));
+  }
+
+  private joinByCode(err: Phaser.GameObjects.Text): void {
+    const code = normalizeRoomCode(this.codeInput?.value ?? '');
+    if (code.length < 4) {
+      err.setText('Nhập mã phòng (5 ký tự).');
+      audio.play('castFail');
+      return;
+    }
+    this.go('room', code);
+  }
+
+  private createCodeInput(cx: number, cy: number, onEnter: () => void): HTMLInputElement {
+    const el = document.createElement('input');
+    el.type = 'text';
+    el.maxLength = 12;
+    el.placeholder = 'MÃ PHÒNG';
+    el.autocomplete = 'off';
+    el.setAttribute('data-testid', 'room-code');
+    const r = this.game.canvas.getBoundingClientRect();
+    const sx = r.width / this.scale.width || 1;
+    const sy = r.height / this.scale.height || 1;
+    Object.assign(el.style, {
+      position: 'absolute', width: '200px', height: '40px', boxSizing: 'border-box', padding: '0 10px',
+      left: `${r.left + (cx - 100) * sx}px`, top: `${r.top + (cy - 20) * sy}px`,
+      font: `bold 22px ${FONT}`, letterSpacing: '4px', textAlign: 'center', textTransform: 'uppercase',
+      color: '#fde047', background: '#141a2b', border: '2px solid #3a4766', outline: 'none', zIndex: '30',
+    } satisfies Partial<CSSStyleDeclaration>);
+    el.addEventListener('input', () => { el.value = normalizeRoomCode(el.value); });
+    el.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') onEnter();
+      if (ev.key === 'Escape') this.closeOverlay();
+      ev.stopPropagation();
+    });
+    document.body.appendChild(el);
+    el.focus();
+    return el;
   }
 
   override update(_t: number, dt: number): void {

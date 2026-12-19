@@ -12,6 +12,9 @@ import {
   TICK_MS,
   type HeroDef,
   type JoinOptions,
+  type LobbyBotMsg,
+  type LobbySetTeamMsg,
+  type LobbyStartMsg,
   type ServerEvents,
   type Team,
 } from '@rift/shared';
@@ -102,7 +105,10 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   override onCreate(options: MatchRoomOptions = {}): void {
     // A bot match belongs to the player who created it: keep it out of public matchmaking,
     // so "play online" (joinOrCreate) never lands in someone else's bot game.
-    if (options.fillBots === true) void this.setPrivate(true);
+    if (options.fillBots === true || options.lobby === true) void this.setPrivate(true);
+    // Custom room: a short code friends can type (joinById), and a lobby until the host starts.
+    const lobby = options.lobby === true;
+    if (lobby) this.roomId = roomCode();
     const map = resolveMap(options.mapId);
     const seed =
       typeof options.seed === 'number' && Number.isFinite(options.seed)
@@ -112,7 +118,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
 
     this.applyBotOptions(options);
     this.state = new MatchState();
-    this.state.phase = 'playing';
+    this.state.phase = lobby ? 'lobby' : 'playing';
     this.state.mapId = map.id;
     this.patchRate = TICK_MS;
 
@@ -151,6 +157,34 @@ export class MatchRoom extends Room<{ state: MatchState }> {
         this.world.devResetCooldowns(heroIdOf(client.sessionId));
       });
     }
+    this.onMessage(C2S.lobbyAddBot, (client, msg: unknown) => {
+      const team = teamOf(msg as LobbyBotMsg);
+      if (!this.isHostInLobby(client) || !team) return;
+      if (this.world.heroes.size >= MAX_PLAYERS || this.teamCounts()[team] >= TEAM_SIZE) return;
+      this.addBotHero(team);
+      this.botTarget = this.botCount();
+      this.afterLobbyChange();
+    });
+    this.onMessage(C2S.lobbyRemoveBot, (client, msg: unknown) => {
+      const team = teamOf(msg as LobbyBotMsg);
+      if (!this.isHostInLobby(client) || !team) return;
+      if (!this.hasBotOn(team)) return;
+      this.removeBot(team);
+      this.botTarget = this.botCount();
+      this.afterLobbyChange();
+    });
+    this.onMessage(C2S.lobbySetTeam, (client, msg: unknown) => {
+      const team = teamOf(msg as LobbySetTeamMsg);
+      if (this.state.phase !== 'lobby' || !team) return;
+      this.moveToTeam(heroIdOf(client.sessionId), team);
+    });
+    this.onMessage(C2S.lobbyStart, (client, msg: unknown) => {
+      if (!this.isHostInLobby(client)) return;
+      if ((msg as LobbyStartMsg | undefined)?.fillBots === true) this.botTarget = 'fill';
+      this.rebalanceBots();
+      this.state.phase = 'playing';
+      this.afterLobbyChange();
+    });
     // selectHero (and dev commands in production): later milestones.
     // Until then they are ignored silently (no "no handler" log spam).
     this.onMessage('*', () => {});
@@ -160,6 +194,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
 
   override onJoin(client: Client, options?: JoinOptions): void {
     this.applyBotOptions(options);
+    if (this.state.phase === 'lobby' && !this.state.hostId) this.state.hostId = client.sessionId;
     // full of heroes: a real player takes a bot's seat (preferably on the team they asked for)
     if (this.world.heroes.size >= MAX_PLAYERS) this.removeBot(options?.team);
     const team = this.pickTeam(options?.team);
@@ -211,8 +246,58 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     const id = heroIdOf(client.sessionId);
     this.seen.delete(client.sessionId);
     this.held.delete(id);
+    if (this.state.hostId === client.sessionId) {
+      // the host passes to the next player still in the room
+      this.state.hostId = this.clients.find((c) => c.sessionId !== client.sessionId)?.sessionId ?? '';
+    }
+    if (this.state.phase === 'lobby') {
+      // nothing to keep before the start: the seat simply frees up
+      this.removeHeroEverywhere(id);
+      this.afterLobbyChange();
+      return;
+    }
     if (this.world.heroes.has(id)) this.botTakeOver(id);
     this.rebalanceBots();
+  }
+
+  // ── custom room lobby ──
+
+  private isHostInLobby(client: Client): boolean {
+    return this.state.phase === 'lobby' && this.state.hostId === client.sessionId;
+  }
+
+  private hasBotOn(team: Team): boolean {
+    for (const id of this.world.bots.keys()) {
+      if (!this.held.has(id) && this.world.heroes.get(id)?.team === team) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Lobby: moves a player's hero to `team`. A team full of players refuses; a full team with a bot
+   * swaps that bot to the player's old team.
+   */
+  private moveToTeam(id: string, team: Team): void {
+    const sim = this.world.heroes.get(id);
+    const hs = this.state.heroes.get(id);
+    if (!sim || !hs || sim.team === team) return;
+    const from = sim.team;
+    if (this.teamCounts()[team] >= TEAM_SIZE) {
+      if (!this.hasBotOn(team)) return;
+      this.removeBot(team);
+      this.addBotHero(from);
+    }
+    this.world.removeHero(id);
+    const moved = this.world.addHero({ id, team, heroId: sim.def?.id ?? '', name: sim.name, heroClass: sim.heroClass });
+    hs.team = team;
+    this.syncHero(hs, moved);
+    this.afterLobbyChange();
+  }
+
+  /** The world does not step in the lobby: refresh vision and the per-client views by hand. */
+  private afterLobbyChange(): void {
+    this.world.updateVision();
+    this.syncViews();
   }
 
   /** A server bot plays this (former player) hero from now on: level, gold, items are kept. */
@@ -334,6 +419,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   }
 
   private update(): void {
+    if (this.state.phase === 'lobby') return; // nothing moves until the host starts
     const t0 = performance.now();
     // once the ended state has been synced there is nothing left to do (step() is a no-op too)
     const wasEnded = this.world.phase === 'ended' && this.state.phase === 'ended';
@@ -680,4 +766,19 @@ function syncZone(zs: ZoneState, z: SimZone): void {
   zs.y = z.y;
   zs.angle = z.angle;
   zs.armed = z.armed;
+}
+
+/** Room code alphabet: no 0/O, 1/I/L, so a code read aloud or typed is unambiguous. */
+const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+/** Short custom-room code (5 chars, ~28 million combinations). Not game logic: Math.random is fine. */
+export function roomCode(): string {
+  let out = '';
+  for (let i = 0; i < 5; i++) out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+  return out;
+}
+
+function teamOf(msg: { team?: unknown } | undefined): Team | undefined {
+  const t = msg?.team;
+  return t === 'blue' || t === 'red' ? t : undefined;
 }

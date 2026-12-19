@@ -18,6 +18,13 @@ export const C2S = {
   buy: 'buy',
   sell: 'sell',
   selectHero: 'selectHero',
+  /** Custom room lobby (phase 'lobby'): host adds / removes a bot on a team. */
+  lobbyAddBot: 'lobbyAddBot',
+  lobbyRemoveBot: 'lobbyRemoveBot',
+  /** Custom room lobby: a player moves to the other team. */
+  lobbySetTeam: 'lobbySetTeam',
+  /** Custom room lobby: host starts the match. */
+  lobbyStart: 'lobbyStart',
   /** Dev only (T3.1): ignored by servers running with NODE_ENV=production. */
   devTeleport: 'devTeleport',
   devSetLevel: 'devSetLevel',
@@ -78,6 +85,21 @@ export interface SelectHeroMsg {
   heroId: string;
 }
 
+/** Lobby: add / remove one bot on `team` (host only). */
+export interface LobbyBotMsg {
+  team: Team;
+}
+
+/** Lobby: move the sender's hero to `team` (refused when that team is full of players). */
+export interface LobbySetTeamMsg {
+  team: Team;
+}
+
+/** Lobby: start the match (host only). `fillBots` = bots take every free seat first (3v3). */
+export interface LobbyStartMsg {
+  fillBots?: boolean;
+}
+
 /** Dev (T3.1): teleport the own hero to (x, y) world px (nearest free spot). */
 export interface DevTeleportMsg {
   x: number;
@@ -103,6 +125,10 @@ export interface ClientMessages {
   buy: BuyMsg;
   sell: SellMsg;
   selectHero: SelectHeroMsg;
+  lobbyAddBot: LobbyBotMsg;
+  lobbyRemoveBot: LobbyBotMsg;
+  lobbySetTeam: LobbySetTeamMsg;
+  lobbyStart: LobbyStartMsg;
   devTeleport: DevTeleportMsg;
   devSetLevel: DevSetLevelMsg;
   devResetCooldowns: DevResetCooldownsMsg;
@@ -124,6 +150,12 @@ export interface JoinOptions {
    */
   bots?: number;
   fillBots?: boolean;
+  /**
+   * Custom room ("Tạo phòng"): only read when the room is created. The room is private (never found by
+   * joinOrCreate), gets a short code as roomId (friends join with joinById), and waits in phase 'lobby'
+   * until its host (MatchState.hostId) starts it. Friends may still join after the start (they take a bot's seat).
+   */
+  lobby?: boolean;
 }
 
 // ── Server → Client events ───────────────────────────────────────────────────

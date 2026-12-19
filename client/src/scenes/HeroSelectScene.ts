@@ -19,6 +19,17 @@ const TEAM_OPTIONS: { pref: TeamPref; text: string }[] = [
   { pref: 'auto', text: 'Tự động' },
 ];
 
+const MODE_TEXT: Record<PlayMode, string> = {
+  bots: 'Chơi với bot (bot lấp chỗ trống)',
+  online: 'Chơi online (phòng chung, không bot)',
+  room: 'Chơi cùng bạn (phòng riêng, có thể thêm bot)',
+};
+
+/** Join options of a custom room: join the friend's room by code, or create a new one (lobby). */
+function roomJoin(code: string | undefined): JoinOptions & { roomCode?: string } {
+  return code ? { roomCode: code } : { lobby: true };
+}
+
 /** Hero select: 15-hero grid by class (only heroes with a HeroDef are selectable), detail panel, team pick, start. */
 export class HeroSelectScene extends Phaser.Scene {
   private backdrop!: Backdrop;
@@ -94,6 +105,7 @@ export class HeroSelectScene extends Phaser.Scene {
       heroId: this.selected,
       ...(this.team === 'auto' ? {} : { team: this.team as Team }),
       ...(this.mode === 'bots' ? { fillBots: true } : {}),
+      ...(this.mode === 'room' ? roomJoin(this.registry.get('roomCode') as string | undefined) : {}),
     };
     this.registry.set('join', join);
     this.scene.start('Boot');
@@ -108,7 +120,7 @@ export class HeroSelectScene extends Phaser.Scene {
     this.root = root;
 
     root.add(label(this, MARGIN, 30, 'CHỌN TƯỚNG', 28, '#fde047', [0, 0.5]));
-    root.add(label(this, MARGIN + 250, 32, this.mode === 'bots' ? 'Chơi với bot (bot lấp chỗ trống)' : 'Chơi online (phòng chung, không bot)', 14, PAL.dim, [0, 0.5]));
+    root.add(label(this, MARGIN + 250, 32, MODE_TEXT[this.mode], 14, PAL.dim, [0, 0.5]));
 
     // Grid: 5 class columns x 3 rows.
     const gridW = Math.min(680, Math.floor(w * 0.56));

@@ -172,5 +172,12 @@ Số liệu sát thương/hồi chiêu chi tiết nằm trong `shared/src/heroes
 - Server có thẩm quyền: Node.js + Colyseus, tick **20 Hz** (50ms).
 - Client gửi input, server tính, gửi state. Client nội suy thực thể khác (trễ 100ms), đoán trước di chuyển của chính mình và đối chiếu lại.
 - Sảnh → phòng 6 chỗ → chọn tướng (không trùng trong đội, 30s) → trận. Bot lấp chỗ trống.
+- Menu có 3 cách chơi: **Chơi với bot** (phòng riêng, bot lấp đủ 3v3), **Chơi online** (phòng chung, không bot), **Chơi cùng bạn** (phòng riêng có mã).
+- **Chơi cùng bạn:** người tạo phòng là chủ phòng và nhận mã 5 ký tự (chữ in hoa và số, bỏ các ký tự dễ nhầm 0/O, 1/I/L). Bạn bè nhập mã để vào. Ở phòng chờ:
+  - Chủ phòng thêm hoặc bớt bot cho từng đội.
+  - Mỗi người tự chuyển đội. Nếu đội kia đủ người thì không chuyển được; nếu đội kia đầy nhưng có bot, bot đó đổi chỗ với mình.
+  - Chủ phòng bấm **Bắt đầu**. Có thể bật "bot lấp chỗ trống" để đủ 3v3.
+  - Chủ phòng rời đi thì người còn lại kế tiếp làm chủ phòng.
+  - Trận đã bắt đầu thì bạn bè vẫn vào được bằng mã và thay chỗ một bot.
 - Mất kết nối: giữ chỗ 60s.
 - Sương mù lọc ở server: client không nhận thực thể nằm ngoài tầm nhìn phe mình.
