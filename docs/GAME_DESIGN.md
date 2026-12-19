@@ -117,9 +117,11 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 
 | Đối tượng | HP | Sát thương | Tầm | Ghi chú |
 |---|---|---|---|---|
-| Trụ ngoài | 3000 | 150 (+25%/đòn liên tiếp vào tướng) | 550 | Ưu tiên lính, chuyển sang tướng nếu tướng đó đánh tướng phe trụ |
-| Trụ trong | 3500 | 170 | 550 | Chỉ đánh được khi trụ ngoài cùng đường đã vỡ |
-| Nhà chính | 5000 | – | – | Chỉ đánh được khi trụ nhà vỡ |
+| Trụ ngoài | 2200 | 150 (+25%/đòn liên tiếp vào tướng; lính chỉ nhận 60%) | 550 | Ưu tiên lính, chuyển sang tướng nếu tướng đó đánh tướng phe trụ |
+| Trụ trong | 2700 | 170 (lính chỉ nhận 60%) | 550 | Chỉ đánh được khi trụ ngoài cùng đường đã vỡ |
+| Nhà chính | 4000 | – | – | Chỉ đánh được khi trụ nhà vỡ |
+
+Công trình có 25 giáp / 25 kháng phép. Lính đường gây ×2 sát thương lên trụ và nhà chính (Sứ giả cũng ×2). Mục tiêu: một đợt lính kèm 1 tướng phá được trụ ngoài trong khoảng 2 đợt.
 | Lính cận | 450 | 12 | 110 | Tốc chạy 300 |
 | Lính xa | 300 | 22 | 500 | Tốc chạy 300 |
 

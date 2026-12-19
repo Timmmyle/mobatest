@@ -60,6 +60,7 @@ import {
   HERALD_RADIUS,
   HERALD_STRUCTURE_DAMAGE_MULT,
   HERALD_WINDUP_MS,
+  MINION_STRUCTURE_DAMAGE_MULT,
 } from '../tuning';
 import type { MinionInfo, SimHero, SimNpc, SimSummon, SimUnit } from '../types';
 import { canAttack, canChase, canMove, isHero, isTargetableBy, newUnitFields, tauntSourceOf } from '../units';
@@ -322,13 +323,14 @@ function minionAttack(world: World, m: SimNpc, target: SimUnit): void {
       angle: m.facing,
       radius: BASIC_PROJECTILE_RADIUS,
       speed: attack.projectileSpeed,
-      damage: m.stats.ad,
+      damage: isStructureKind(target) ? m.stats.ad * MINION_STRUCTURE_DAMAGE_MULT : m.stats.ad,
       damageType: 'physical',
       fx: attack.fx,
       kind: 'minion',
     });
   } else {
-    const raw = m.herald && isStructureKind(target) ? m.stats.ad * HERALD_STRUCTURE_DAMAGE_MULT : m.stats.ad;
+    const structureMult = m.herald ? HERALD_STRUCTURE_DAMAGE_MULT : MINION_STRUCTURE_DAMAGE_MULT;
+    const raw = isStructureKind(target) ? m.stats.ad * structureMult : m.stats.ad;
     dealDamage(world, m, target, raw, 'physical', { basic: false, kind: 'minion' });
   }
 }

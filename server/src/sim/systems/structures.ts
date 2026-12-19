@@ -37,6 +37,7 @@ import {
   TOWER_PROJECTILE_RADIUS,
   TOWER_PROJECTILE_SPEED,
   TOWER_RADIUS,
+  TOWER_MINION_DAMAGE_MULT,
 } from '../tuning';
 import type { SimNpc, SimUnit, StructureInfo } from '../types';
 import { isHero, isTargetableBy, newUnitFields } from '../units';
@@ -238,6 +239,7 @@ function towerAi(world: World, tower: SimNpc, info: StructureInfo): void {
   } else {
     info.rampTargetId = '';
     info.rampHits = 0;
+    if (target.kind === 'minion') damage *= TOWER_MINION_DAMAGE_MULT;
   }
   world.addProjectile({
     ownerId: tower.id,

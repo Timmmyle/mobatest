@@ -47,8 +47,12 @@ export const ATTACK_CHASE_MAX_MS = 3000;
 
 // ── structures (M4) ──
 /** TBD (not in GAME_DESIGN): tower / nexus armor and magic resist. */
-export const STRUCTURE_ARMOR = 40;
-export const STRUCTURE_MR = 40;
+export const STRUCTURE_ARMOR = 25;
+export const STRUCTURE_MR = 25;
+/** Tower shots on lane minions deal this fraction of tower damage, so waves tank long enough to push. */
+export const TOWER_MINION_DAMAGE_MULT = 0.6;
+/** Lane minion hits (melee and ranged) on towers / nexus deal this many times their AD. */
+export const MINION_STRUCTURE_DAMAGE_MULT = 2;
 /** Collision / hit radius of a tower and of the nexus (client art: 40×40 tower, 144×144 nexus). */
 export const TOWER_RADIUS = 24;
 export const NEXUS_RADIUS = 64;
