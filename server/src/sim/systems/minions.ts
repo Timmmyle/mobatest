@@ -62,7 +62,7 @@ import {
   HERALD_WINDUP_MS,
 } from '../tuning';
 import type { MinionInfo, SimHero, SimNpc, SimSummon, SimUnit } from '../types';
-import { canAttack, canMove, isHero, isTargetableBy, newUnitFields } from '../units';
+import { canAttack, canChase, canMove, isHero, isTargetableBy, newUnitFields, tauntSourceOf } from '../units';
 import type { World } from '../World';
 import { edgeDistance } from './combat';
 import { grantGold, shareXpNear } from './progression';
@@ -272,6 +272,9 @@ function helpTarget(world: World, m: SimNpc): SimUnit | undefined {
 
 function chooseTarget(world: World, m: SimNpc, info: MinionInfo, foes: readonly SimUnit[]): SimUnit | undefined {
   const now = world.timeMs;
+  // taunt overrides every rule (Thiết Ngưu 1)
+  const taunter = tauntSourceOf(world, m);
+  if (taunter && attackable(m, taunter)) return taunter;
   const cur = m.targetId ? world.getUnit(m.targetId) : undefined;
   const curValid = attackable(m, cur) && reach(m, cur) <= MINION_LEASH_RANGE;
   if (m.herald) {
@@ -386,7 +389,7 @@ export function minionAiSystem(world: World): void {
     m.targetId = target.id;
     if (edgeDistance(m, target) > m.stats.attackRange) {
       m.windupEndsAt = 0;
-      if (canMove(m)) walkToward(world, m, target.x, target.y, m.radius + target.radius + m.stats.attackRange - 1, m.stats.moveSpeed, info);
+      if (canChase(m)) walkToward(world, m, target.x, target.y, m.radius + target.radius + m.stats.attackRange - 1, m.stats.moveSpeed, info);
     } else minionAttack(world, m, target);
   }
   separateMinions(world);

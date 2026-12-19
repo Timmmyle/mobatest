@@ -92,7 +92,7 @@ export interface Harness {
  * World with hero 'a' (blue, def A) at x=400 and hero 'b' (red, def B or class fighter) at x=700 on ROW_Y.
  * Every skill of 'a' is learned at rank 1 (ult rank 1 too). Both heroes get lots of HP unless `fragile`.
  */
-export function harness(defA: HeroDef, defB?: HeroDef, opts: { fragile?: boolean; seed?: number } = {}): Harness {
+export function harness(defA: HeroDef, defB?: HeroDef, opts: { fragile?: boolean; seed?: number; regen?: boolean } = {}): Harness {
   const defs: Record<string, HeroDef> = { [defA.id]: defA };
   if (defB) defs[defB.id] = defB;
   const w = new World({ map: SKILL_MAP, seed: opts.seed ?? 1, heroDefs: defs });
@@ -100,6 +100,11 @@ export function harness(defA: HeroDef, defB?: HeroDef, opts: { fragile?: boolean
   const b = w.addHero({ id: 'b', team: 'red', ...(defB ? { heroId: defB.id } : { heroClass: 'fighter' }) });
   put(a, 400);
   put(b, 700);
+  // exact HP checks: no passive regeneration unless a test turns it on (opts.regen)
+  if (!opts.regen) {
+    a.stats = { ...a.stats, hpRegen: 0 };
+    b.stats = { ...b.stats, hpRegen: 0 };
+  }
   a.skillRanks = [1, 1, 1];
   if (!opts.fragile) {
     tough(a);

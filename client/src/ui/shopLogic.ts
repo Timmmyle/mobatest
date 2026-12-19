@@ -88,6 +88,7 @@ const STAT_LABEL: readonly [keyof ItemDef['stats'], string, 'int' | 'pct'][] = [
   ['moveSpeed', 'Tốc chạy', 'int'],
   ['cdr', 'Hồi chiêu', 'pct'],
   ['lifesteal', 'Hút máu', 'pct'],
+  ['hpRegen', 'Hồi máu/giây', 'int'],
 ];
 
 /** "+35 Sát thương" style lines for the item's flat stats. */

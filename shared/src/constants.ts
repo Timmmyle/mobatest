@@ -96,28 +96,29 @@ export const VISION_RADIUS = { hero: 1200, minion: 800, tower: 1000 } as const;
 
 // ── Hero class base stats (GAME_DESIGN §4) ───────────────────────────────────
 // Growth = flat per level after 1. attackSpeed has no flat growth; marksman trait handles it.
+// hpRegen = HP per second while alive (GAME_DESIGN §4 table).
 const stats = (s: Omit<Stats, 'ap' | 'cdr' | 'lifesteal'>): Stats => ({ ...s, ap: 0, cdr: 0, lifesteal: 0 });
 
 export const CLASS_BASE_STATS: Readonly<Record<HeroClass, StatBlock>> = {
   tank: {
-    base: stats({ maxHp: 650, ad: 55, armor: 35, mr: 32, attackSpeed: 0.65, attackRange: 125, moveSpeed: 330 }),
-    growth: { maxHp: 95, ad: 3, armor: 4, mr: 2 },
+    base: stats({ maxHp: 650, ad: 55, armor: 35, mr: 32, attackSpeed: 0.65, attackRange: 125, moveSpeed: 330, hpRegen: 2.0 }),
+    growth: { maxHp: 95, ad: 3, armor: 4, mr: 2, hpRegen: 0.25 },
   },
   fighter: {
-    base: stats({ maxHp: 580, ad: 62, armor: 30, mr: 30, attackSpeed: 0.7, attackRange: 135, moveSpeed: 340 }),
-    growth: { maxHp: 85, ad: 4, armor: 3.5, mr: 1.5 },
+    base: stats({ maxHp: 580, ad: 62, armor: 30, mr: 30, attackSpeed: 0.7, attackRange: 135, moveSpeed: 340, hpRegen: 1.6 }),
+    growth: { maxHp: 85, ad: 4, armor: 3.5, mr: 1.5, hpRegen: 0.2 },
   },
   assassin: {
-    base: stats({ maxHp: 520, ad: 66, armor: 25, mr: 30, attackSpeed: 0.72, attackRange: 125, moveSpeed: 350 }),
-    growth: { maxHp: 75, ad: 4, armor: 3, mr: 1.5 },
+    base: stats({ maxHp: 520, ad: 66, armor: 25, mr: 30, attackSpeed: 0.72, attackRange: 125, moveSpeed: 350, hpRegen: 1.2 }),
+    growth: { maxHp: 75, ad: 4, armor: 3, mr: 1.5, hpRegen: 0.15 },
   },
   mage: {
-    base: stats({ maxHp: 500, ad: 50, armor: 20, mr: 30, attackSpeed: 0.65, attackRange: 500, moveSpeed: 330 }),
-    growth: { maxHp: 70, ad: 3, armor: 3, mr: 1 },
+    base: stats({ maxHp: 500, ad: 50, armor: 20, mr: 30, attackSpeed: 0.65, attackRange: 500, moveSpeed: 330, hpRegen: 1.0 }),
+    growth: { maxHp: 70, ad: 3, armor: 3, mr: 1, hpRegen: 0.12 },
   },
   marksman: {
-    base: stats({ maxHp: 500, ad: 60, armor: 22, mr: 30, attackSpeed: 0.68, attackRange: 550, moveSpeed: 335 }),
-    growth: { maxHp: 75, ad: 3, armor: 3, mr: 1 },
+    base: stats({ maxHp: 500, ad: 60, armor: 22, mr: 30, attackSpeed: 0.68, attackRange: 550, moveSpeed: 335, hpRegen: 1.0 }),
+    growth: { maxHp: 75, ad: 3, armor: 3, mr: 1, hpRegen: 0.12 },
   },
 };
 

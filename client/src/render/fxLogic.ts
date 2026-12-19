@@ -2,13 +2,18 @@ import { HEROES, type SkillAction } from '@rift/shared';
 
 /** skillId -> fx name of its projectile action (snapshot projectiles carry the skill id, not the fx name). */
 const PROJECTILE_FX = new Map<string, string>();
-for (const hero of Object.values(HEROES)) {
-  for (const s of hero.skills) {
-    for (const a of s.actions as readonly SkillAction[]) {
-      if (a.kind === 'projectile' && a.fx) PROJECTILE_FX.set(s.id, a.fx);
-    }
+/** Finds projectile actions at any depth (channel onTick, onEnd, onArrive, hooks...) so nested shots map too. */
+function collectProjectiles(node: unknown, skillId: string, depth = 0): void {
+  if (!node || typeof node !== 'object' || depth > 8) return;
+  if (Array.isArray(node)) {
+    for (const n of node) collectProjectiles(n, skillId, depth + 1);
+    return;
   }
+  const a = node as { kind?: string; fx?: string };
+  if (a.kind === 'projectile' && a.fx && !PROJECTILE_FX.has(skillId)) PROJECTILE_FX.set(skillId, a.fx);
+  for (const v of Object.values(node)) collectProjectiles(v, skillId, depth + 1);
 }
+for (const hero of Object.values(HEROES)) for (const sk of hero.skills) collectProjectiles(sk.actions as readonly SkillAction[], sk.id);
 
 /** Visual name of a projectile: the skill's declared fx, or the raw fx (basic attacks, minions, towers). */
 export function projectileFxName(fx: string): string {

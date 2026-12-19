@@ -123,6 +123,8 @@ export const BOT_RECALL_QUIET_MS = 1500;
 export const BOT_SHOP_INTERVAL_MS = 500;
 /** With full slots a bot replaces its cheapest non-boots item by one costing at least this many times more. */
 export const BOT_UPGRADE_RATIO = 1.5;
+/** Channel with live aim (Rex 3): the bot aims at the nearest enemy hero within this edge distance (px). */
+export const BOT_CHANNEL_AIM_RANGE = 900;
 
 // ── Rift Herald (M5, boss reward) ──
 /** Collision radius (client draws heralds 30px). */

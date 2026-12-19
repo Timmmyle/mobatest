@@ -3,7 +3,7 @@
  * Numbers are read from the HeroDefs where practical so content can rebalance.
  */
 import { describe, expect, it } from 'vitest';
-import { HEROES, TOWER_STATS, circleHitsWall, type MapDef } from '@rift/shared';
+import { CLASS_BASE_STATS, HEROES, TOWER_STATS, circleHitsWall, type MapDef } from '@rift/shared';
 import { ROW_Y, damageTo, harness, ofType, put, tough, type Harness } from './fixtures/skillKit';
 import { TEST_MAP, tileCenter } from './fixtures/testMap';
 import { hasStatus } from './units';
@@ -33,7 +33,14 @@ function statusDuration(h: Harness, u: SimUnit, type: Parameters<typeof hasStatu
 const shieldOf = (u: SimUnit, key: string) => u.shields.find((s) => s.key === key);
 
 describe('Gorrum', () => {
-  it('passive – standing still 2 s gives a shield of 8% max HP; internal cooldown 8 s', () => {
+  it('is sturdier than the plain tank base (statOverrides / growthOverrides)', () => {
+    const h = harness(gorrum, undefined, { fragile: true });
+    expect(h.a.stats.maxHp).toBe(CLASS_BASE_STATS.tank.base.maxHp + 120);
+    expect(h.a.stats.armor).toBe(CLASS_BASE_STATS.tank.base.armor + 8);
+    expect(h.a.stats.mr).toBe(CLASS_BASE_STATS.tank.base.mr + 6);
+  });
+
+  it('passive – standing still 2 s gives a shield of 10% max HP (3 s); shared internal cooldown 8 s', () => {
     const h = harness(gorrum);
     put(h.b, 1400); // out of the way
     h.run(30); // 1.5 s
@@ -42,12 +49,12 @@ describe('Gorrum', () => {
     expect(h.w.timeMs).toBeLessThanOrEqual(2100);
     const s = shieldOf(h.a, 'gorrum_p');
     expect(s).toBeDefined();
-    expect(s!.amount).toBeCloseTo(0.08 * h.a.stats.maxHp);
+    expect(s!.amount).toBeCloseTo(0.1 * h.a.stats.maxHp);
     const firstAt = h.w.timeMs;
-    // shield lasts 6 s, cooldown 8 s: none between ~6 and 8 s after, back after 8 s
+    // shield lasts 3 s, cooldown 8 s: none until 8 s after, then back
     expect(until(h, () => !shieldOf(h.a, 'gorrum_p'), 200)).toBeGreaterThan(0);
-    expect(h.w.timeMs - firstAt).toBeGreaterThanOrEqual(5500);
-    expect(until(h, () => !!shieldOf(h.a, 'gorrum_p'), 200)).toBeGreaterThan(0);
+    expect(h.w.timeMs - firstAt).toBeGreaterThanOrEqual(2800);
+    expect(until(h, () => !!shieldOf(h.a, 'gorrum_p'), 300)).toBeGreaterThan(0);
     expect(h.w.timeMs - firstAt).toBeGreaterThanOrEqual(8000);
     expect(h.w.timeMs - firstAt).toBeLessThanOrEqual(8600);
   });
@@ -63,11 +70,40 @@ describe('Gorrum', () => {
     expect(shieldOf(h.a, 'gorrum_p')).toBeUndefined();
   });
 
-  it('1 – rock stuns the first enemy hit 0.75 s (a tank target: −15%)', () => {
+  it('passive – damaged by an enemy hero gives a 10% shield, once per 8 s (shared with the standing-still trigger)', () => {
+    const h = harness(gorrum, { ...gorrum, id: 'gorrum_b' });
+    h.b.skillRanks = [1, 1, 1];
+    h.a.lastMovedAt = 1e9; // not "standing still"
+    h.cast(h.b, 1, { x: 400, y: ROW_Y }); // rock from b
+    h.run(10);
+    expect(damageTo(h.events, 'a')).toBeGreaterThan(0);
+    expect(shieldOf(h.a, 'gorrum_p')).toBeDefined();
+    // ~6.5 s later (passive still cooling down): a hit gives no new shield
+    h.run(120);
+    h.b.cooldownEnds[0] = 0;
+    h.a.shields = h.a.shields.filter((s) => s.key !== 'gorrum_p');
+    h.cast(h.b, 1, { x: 400, y: ROW_Y });
+    h.run(10);
+    expect(shieldOf(h.a, 'gorrum_p')).toBeUndefined();
+    // after the 8 s cooldown the next hit shields again
+    h.run(40);
+    h.b.cooldownEnds[0] = 0;
+    h.cast(h.b, 1, { x: 400, y: ROW_Y });
+    h.run(10);
+    expect(shieldOf(h.a, 'gorrum_p')).toBeDefined();
+  });
+
+  it('1 – big rock (radius 65) stuns 0.75 s, hits targets 80 px off the line (a tank target: −15%)', () => {
     const h = harness(gorrum);
     h.cast(h.a, 1, { x: 700, y: ROW_Y });
     expect(statusDuration(h, h.b, 'stun')).toBeCloseTo(750, -2);
     expect(damageTo(h.events, 'b')).toBeGreaterThan(0);
+
+    const off = harness(gorrum);
+    put(off.b, 700, ROW_Y + 80);
+    off.cast(off.a, 1, { x: 700, y: ROW_Y });
+    off.run(20);
+    expect(damageTo(off.events, 'b')).toBeGreaterThan(0);
 
     const t = harness(gorrum, { ...gorrum, id: 'gorrum_b' });
     t.cast(t.a, 1, { x: 700, y: ROW_Y });
@@ -76,30 +112,40 @@ describe('Gorrum', () => {
     expect(d).toBeLessThanOrEqual(700); // 750 × 0.85 = 637.5
   });
 
-  it('2 – shield (base + 8% max HP) and a 30% self slow for 3 s (not reduced by the tank trait)', () => {
+  it('2 – shield (base + 10% max HP), +15% move speed for 2 s, NO self slow; enemies within 300 px slowed 30%', () => {
     const h = harness(gorrum);
-    put(h.b, 1400);
+    put(h.b, 600); // 200 px
     h.a.lastMovedAt = 1e9; // keep the passive out of the way
     h.run(1);
     const speed = h.a.stats.moveSpeed;
+    const enemySpeed = h.b.stats.moveSpeed;
     h.cast(h.a, 2, { x: 700, y: ROW_Y });
     h.run(1);
     const s = shieldOf(h.a, 'gorrum_2');
-    expect(s!.amount).toBeCloseTo(100 + 0.08 * h.a.stats.maxHp);
-    expect(h.a.stats.moveSpeed).toBeCloseTo(speed * 0.7);
-    const d = statusDuration(h, h.a, 'slow');
-    expect(d).toBeGreaterThanOrEqual(2900);
+    expect(s!.amount).toBeCloseTo(120 + 0.1 * h.a.stats.maxHp);
+    expect(hasStatus(h.a, 'slow')).toBe(false);
+    expect(h.a.stats.moveSpeed).toBeCloseTo(speed * 1.15);
+    expect(h.b.stats.moveSpeed).toBeCloseTo(enemySpeed * 0.7);
+    const d = statusDuration(h, h.b, 'slow');
+    expect(d).toBeGreaterThanOrEqual(1650);
+    expect(d).toBeLessThanOrEqual(1800);
+
+    const far = harness(gorrum);
+    put(far.b, 400 + 300 + far.b.radius + 40);
+    far.cast(far.a, 2, { x: 700, y: ROW_Y });
+    far.run(5);
+    expect(hasStatus(far.b, 'slow')).toBe(false);
   });
 
-  it('3 – quake stuns every enemy within 300 px for 1.25 s, not beyond', () => {
+  it('3 – quake stuns every enemy within 375 px for 1.25 s, not beyond', () => {
     const h = harness(gorrum);
-    put(h.b, 650); // 250 px
+    put(h.b, 750); // 350 px
     h.cast(h.a, 3, { x: 400, y: ROW_Y });
     expect(statusDuration(h, h.b, 'stun')).toBeCloseTo(1250, -2);
     expect(damageTo(h.events, 'b')).toBeGreaterThan(0);
 
     const far = harness(gorrum);
-    put(far.b, 400 + 300 + far.b.radius + 40);
+    put(far.b, 400 + 375 + far.b.radius + 40);
     far.cast(far.a, 3, { x: 400, y: ROW_Y });
     far.run(10);
     expect(hasStatus(far.b, 'stun')).toBe(false);

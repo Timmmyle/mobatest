@@ -28,7 +28,14 @@ function setup(classA: HeroClass = 'fighter', classB: HeroClass = 'fighter', see
   const w = new World({ map: TEST_MAP, seed });
   const a = w.addHero({ id: 'a', team: 'blue', heroClass: classA });
   const b = w.addHero({ id: 'b', team: 'red', heroClass: classB });
+  noRegen(a);
+  noRegen(b);
   return { w, a, b };
+}
+
+/** Exact HP checks: switch off Stats.hpRegen (covered by its own test in regen.test.ts). */
+function noRegen(h: SimHero): void {
+  h.stats = { ...h.stats, hpRegen: 0 };
 }
 
 function put(h: SimHero, x: number, y = Y): void {
@@ -450,6 +457,7 @@ describe('fountain', () => {
     // a red hero standing in the blue fountain does not heal
     const w2 = new World({ map: TEST_MAP, seed: 1 });
     const r = w2.addHero({ id: 'r', team: 'red' });
+    noRegen(r);
     put(r, fb.x, fb.y);
     r.hp = 100;
     run(w2, 20);

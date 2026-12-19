@@ -51,6 +51,25 @@ export function hookCtx(world: World, owner: SimUnit, entry: HookEntry, target: 
   };
 }
 
+/** Internal cooldown (own cooldownMs, or a shared cooldownGroup started by another hook) still running. */
+function onCooldown(entry: HookEntry, now: number): boolean {
+  return (entry.hook.cooldownMs !== undefined || entry.hook.cooldownGroup !== undefined) && now < entry.readyAt;
+}
+
+/** Starts the internal cooldown of a hook that fired; hooks of the same cooldownGroup wait too. */
+function startCooldown(owner: SimUnit, entry: HookEntry, now: number): void {
+  const h = entry.hook;
+  if (h.cooldownGroup !== undefined) {
+    for (const other of owner.hooks) {
+      if (other.hook.cooldownGroup !== h.cooldownGroup) continue;
+      const ms = other.hook.cooldownMs ?? h.cooldownMs ?? 0;
+      other.readyAt = Math.max(other.readyAt, now + ms);
+    }
+    return;
+  }
+  if (h.cooldownMs !== undefined) entry.readyAt = now + h.cooldownMs;
+}
+
 export interface HookResult {
   damageMult: number;
   replaceAttack?: readonly SkillAction[];
@@ -81,14 +100,15 @@ export function fireHooks(world: World, owner: SimUnit, event: HookEvent, target
       if (want !== 'any' && want !== opts.source) continue;
     }
     if (h.oncePerCast && opts.castId !== undefined && entry.lastCastId === opts.castId) continue;
-    if (h.cooldownMs !== undefined && now < entry.readyAt) continue;
-    if (!checkCondition(world, h.condition, owner, target ?? owner)) continue;
+    if (onCooldown(entry, now)) continue;
+    // onDamaged without a living source (e.g. a dot whose caster left): conditions on the target fail
+    if (!checkCondition(world, h.condition, owner, event === 'onDamaged' ? target : target ?? owner)) continue;
     if (h.everyNth !== undefined && h.everyNth > 1) {
       entry.count++;
       if (entry.count % h.everyNth !== 0) continue;
     }
     if (h.oncePerCast && opts.castId !== undefined) entry.lastCastId = opts.castId;
-    if (h.cooldownMs !== undefined) entry.readyAt = now + h.cooldownMs;
+    startCooldown(owner, entry, now);
     res.fired = true;
     if (h.damageMult !== undefined) res.damageMult *= h.damageMult;
     if (h.damagePerMarkStack && target) {
@@ -97,7 +117,10 @@ export function fireHooks(world: World, owner: SimUnit, event: HookEvent, target
       if (m) res.damageMult *= 1 + pct * m.stacks;
     }
     if (h.replaceAttack && !res.replaceAttack) res.replaceAttack = h.replaceAttack;
-    if (h.effects && h.effects.length > 0) applyEffects(world, h.effects, hookCtx(world, owner, entry, target), target ?? owner);
+    if (h.effects && h.effects.length > 0) {
+      const recipient = event === 'onDamaged' ? target : target ?? owner;
+      applyEffects(world, h.effects, hookCtx(world, owner, entry, target), recipient);
+    }
   }
   return res;
 }
@@ -122,10 +145,10 @@ export function fireDeathNearby(world: World, dead: SimUnit): void {
       if (h.on !== 'onUnitDeathNearby' || hookRank(owner, entry) <= 0) continue;
       if (h.radius !== undefined && Math.hypot(dead.x - owner.x, dead.y - owner.y) > h.radius) continue;
       if (h.unitFilter && !matchesFilterAlive(owner.id, owner.team, dead, h.unitFilter)) continue;
-      if (h.cooldownMs !== undefined && world.timeMs < entry.readyAt) continue;
+      if (onCooldown(entry, world.timeMs)) continue;
       if (!checkCondition(world, h.condition, owner, dead)) continue;
       if (h.everyNth !== undefined && h.everyNth > 1 && ++entry.count % h.everyNth !== 0) continue;
-      if (h.cooldownMs !== undefined) entry.readyAt = world.timeMs + h.cooldownMs;
+      startCooldown(owner, entry, world.timeMs);
       applyEffects(world, h.effects, hookCtx(world, owner, entry, dead), dead);
     }
   }
@@ -139,9 +162,9 @@ export function fireTickHooks(world: World, owner: SimUnit): void {
     if (h.on !== 'onTick' || hookRank(owner, entry) <= 0) continue;
     if (now < entry.nextTickAt) continue;
     entry.nextTickAt = now + Math.max(1, h.intervalMs ?? 50);
-    if (h.cooldownMs !== undefined && now < entry.readyAt) continue;
+    if (onCooldown(entry, now)) continue;
     if (!checkCondition(world, h.condition, owner, owner)) continue;
-    if (h.cooldownMs !== undefined) entry.readyAt = now + h.cooldownMs;
+    startCooldown(owner, entry, now);
     applyEffects(world, h.effects, hookCtx(world, owner, entry, owner), owner);
   }
 }

@@ -1,7 +1,7 @@
 import type { HeroClass, ItemDef } from '../types';
 
 /*
- * 12 shop items. Stats has no crit stat, so there is no crit item.
+ * 16 shop items (12 base + 4 healing/sustain). Stats has no crit stat, so there is no crit item.
  * Total cdr from 3 items may exceed MAX_CDR; the engine clamps it.
  * Prices tuned for income: 500 start, +2/s, minions 15-20, hero kill 300.
  */
@@ -146,6 +146,63 @@ export const ITEMS: Readonly<Record<string, ItemDef>> = {
     },
     icon: 'L:#455a64',
   },
+  nhan_su_song: {
+    id: 'nhan_su_song',
+    name: 'Nhẫn Sự Sống',
+    description: '+5 hồi máu/giây.',
+    cost: 400,
+    stats: { hpRegen: 5 },
+    icon: 'Y:#81c784',
+  },
+  binh_linh_duoc: {
+    id: 'binh_linh_duoc',
+    name: 'Bình Linh Dược',
+    description: '+120 máu, +8 hồi máu/giây.',
+    cost: 1000,
+    stats: { maxHp: 120, hpRegen: 8 },
+    icon: 'D:#4db6ac',
+  },
+  giap_reu_co: {
+    id: 'giap_reu_co',
+    name: 'Giáp Rêu Cổ',
+    description: '+400 máu, +12 hồi máu/giây. Không nhận sát thương trong 5 giây sẽ hồi 2% máu tối đa mỗi giây.',
+    cost: 2400,
+    stats: { maxHp: 400, hpRegen: 12 },
+    passive: {
+      id: 'giap_reu_co_p',
+      name: 'Rêu phục hồi',
+      description: 'Không nhận sát thương từ bất kỳ nguồn nào trong 5 giây: hồi 2% máu tối đa mỗi giây.',
+      hooks: [
+        {
+          on: 'onTick',
+          intervalMs: 1000,
+          condition: { casterNotDamagedMs: 5000 },
+          effects: [{ type: 'heal', to: 'caster', amount: { casterMaxHpPct: 0.02 } }],
+        },
+      ],
+    },
+    icon: 'M:#558b2f',
+  },
+  nanh_hut_hon: {
+    id: 'nanh_hut_hon',
+    name: 'Nanh Hút Hồn',
+    description: '+40 sát thương, +3 hồi máu/giây. Hạ gục tướng địch hồi ngay 10% máu tối đa.',
+    cost: 1700,
+    stats: { ad: 40, hpRegen: 3 },
+    passive: {
+      id: 'nanh_hut_hon_p',
+      name: 'Cắn xé',
+      description: 'Hạ gục tướng địch hồi ngay 10% máu tối đa.',
+      hooks: [
+        {
+          on: 'onKill',
+          condition: { targetKinds: ['hero'] },
+          effects: [{ type: 'heal', to: 'caster', amount: { casterMaxHpPct: 0.1 } }],
+        },
+      ],
+    },
+    icon: 'X:#d81b60',
+  },
 };
 
 /** Which classes each item suits (UI hint / bot shopping). Not part of ItemDef. */
@@ -162,6 +219,10 @@ export const ITEM_CLASSES: Readonly<Record<string, readonly HeroClass[]>> = {
   khien_thanh_tri: ['tank', 'fighter'],
   truong_tinh_van: ['mage'],
   luoi_hai_bong_dem: ['assassin', 'fighter'],
+  nhan_su_song: ['tank', 'fighter', 'assassin', 'mage', 'marksman'],
+  binh_linh_duoc: ['tank', 'fighter', 'mage'],
+  giap_reu_co: ['tank', 'fighter'],
+  nanh_hut_hon: ['assassin', 'fighter'],
 };
 
 export function getItem(id: string): ItemDef | undefined {

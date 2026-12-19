@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import type { EntityView, HeroView } from '../net';
-import { attackingAtOf, castingUntilOf, channelUntilOf } from './frameState';
+import { heroIdOf, attackingAtOf, castingUntilOf, channelUntilOf } from './frameState';
 import { teamColor, NEUTRAL_COLOR, css, shade } from './colors';
 import { defOf, heroColor } from './heroInfo';
 import { monsterLook } from './monsterInfo';
@@ -8,7 +8,7 @@ import { structureBox } from './structureRenderer';
 import { PAD, bodyTexture, minionTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
 import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
 import type { MapView } from './mapRenderer';
-import { diffVisible, hasStoneSkin } from './fxLogic';
+import { diffVisible } from './fxLogic';
 import { smokePuff } from './smoke';
 import { recallCompleted, recallProgress } from './recallLogic';
 import { RecallFx } from './recallFx';
@@ -94,6 +94,12 @@ function drawStatusIcon(g: Phaser.GameObjects.Graphics, type: string, cx: number
       g.lineStyle(2, 0xef4444, 1).strokeCircle(cx, cy, 6);
       g.lineBetween(cx - 4, cy + 4, cx + 4, cy - 4);
       break;
+    case 'nearsight':
+      // Dimmed eye: blinded vision.
+      g.lineStyle(2, 0xa78bfa, 1).strokeEllipse(cx, cy, 12, 7);
+      g.fillStyle(0xa78bfa, 1).fillCircle(cx, cy, 2.2);
+      g.lineStyle(2, 0x0b0f1a, 1).lineBetween(cx - 6, cy + 4, cx + 6, cy - 4);
+      break;
     case 'taunt':
       g.fillStyle(0xef4444, 1).fillRect(cx - 1.5, cy - 6, 3, 8).fillRect(cx - 1.5, cy + 4, 3, 3);
       break;
@@ -178,13 +184,14 @@ class EntitySprite {
     const mon = e.kind === 'monster' || e.kind === 'boss' ? monsterLook(e.defId, e.kind) : null;
     const herald = e.kind === 'herald';
     const fill = hero ? heroColor(e) : mon ? mon.fill : herald ? shade(team, 0.8) : e.team === 'neutral' ? NEUTRAL_COLOR : team;
+    const emblemId = hero ? heroIdOf(e) : '';
     const ch = herald ? 'S' : mon ? mon.letter : (hero ? (defOf(e)?.name ?? (e as HeroView).name ?? e.defId) : e.kind).charAt(0).toUpperCase();
     // Monsters get an accent stripe instead of a team stripe; the herald a golden one.
     const stripe = herald ? 0xfde047 : mon ? mon.accent : team;
     const anchorY = (t: { h: number }) => (t.h - PAD) / t.h;
     const bt = minion
       ? minionTexture(scene, w, h, fill, team, e.defId === 'ranged' ? 'ranged' : 'melee')
-      : bodyTexture(scene, w, h, fill, stripe, ch, 'normal');
+      : bodyTexture(scene, w, h, fill, stripe, ch, 'normal', emblemId);
     this.bodyKey = bt.key;
     this.bodyOrigY = anchorY(bt);
     const bodyI = scene.add.image(0, 0, bt.key).setOrigin(0.5, anchorY(bt));
@@ -403,11 +410,11 @@ class EntitySprite {
       for (const st of e.statuses) {
         if (st.endsAt <= timeMs) continue;
         const t = st.type === 'airborne' ? 'stun' : st.type;
-        if ((t === 'stun' || t === 'root' || t === 'slow' || t === 'silence' || t === 'taunt') && !active.includes(t)) active.push(t);
+        if ((t === 'stun' || t === 'root' || t === 'slow' || t === 'silence' || t === 'taunt' || t === 'nearsight') && !active.includes(t)) active.push(t);
       }
     }
     const shielded = !dead && e.shield > 0;
-    const stone = !dead && hasStoneSkin(e, timeMs);
+    const stone = false; // Gorrum's Hóa đá is now an enemy-slow ring (skillFx), not a self status
     const stealthGlow = !dead && e.statuses.some((st) => st.type === 'stealth' && st.endsAt > timeMs);
     const recalling = !dead && this.recalling;
     let hasRed = false;

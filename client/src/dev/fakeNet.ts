@@ -363,6 +363,15 @@ export class FakeGameNet implements GameNet {
             const pid = `fp${this.nextId++}`;
             this.fxProjectiles.push({ id: pid, ownerId: 'me', team: 'blue', x: from.x, y: from.y, angle: ang, radius: a.radius, fx: id, vx: dir.x * a.speed, vy: dir.y * a.speed, until: this.now() + (a.range / a.speed) * 1000 });
             this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'projectile', fx: a.fx, from, speed: a.speed });
+            if (a.explode) {
+              // Blast at the end of the flight (the real server also explodes on first enemy contact).
+              const ex = a.explode;
+              const end = { x: from.x + dir.x * a.range, y: from.y + dir.y * a.range };
+              this.pending.push({ at: this.now() + (a.range / a.speed) * 1000, run: () => {
+                this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'circle', fx: a.fx, from: end, to: end, radius: ex.radius });
+                hit(end.x, end.y, ex.radius, ex.onHit);
+              } });
+            }
             break;
           }
           case 'line':
@@ -398,7 +407,7 @@ export class FakeGameNet implements GameNet {
             const base = { id: `fz${this.nextId++}`, ownerId: 'me', team: 'blue' as const, skillId: id, x: point.x, y: point.y, endsAt: this.now() + dur };
             this.fakeZones.push(
               shape.type === 'circle'
-                ? { ...base, shape: 'circle', radius: shape.radius, length: 0, width: 0, angle: 0 }
+                ? { ...base, ...(a.fx ? { fx: a.fx } : {}), shape: 'circle', radius: shape.radius, length: 0, width: 0, angle: 0 }
                 : { ...base, shape: 'rect', radius: 0, length: shape.length, width: shape.width, angle: shape.orientation === 'acrossAim' ? ang + Math.PI / 2 : ang },
             );
             for (const g of a.groups) hit(point.x, point.y, shape.type === 'circle' ? shape.radius : shape.length / 2, g.whileInside);
@@ -408,9 +417,21 @@ export class FakeGameNet implements GameNet {
             for (const e of a.effects) if (e.type === 'shield') { me.shield = sc(e.amount.base, 80); this.shieldUntil = this.now() + 4000; }
             this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'self', from, radius: 60 });
             break;
-          case 'channel':
+          case 'channel': {
             me.channelUntil = this.now() + a.durationMs;
+            // Fake tracers for projectile ticks (about 8 per second).
+            const shot = (a.onTick ?? []).find((x) => x.kind === 'projectile');
+            if (shot && shot.kind === 'projectile') {
+              for (let k = 1; k * 120 < a.durationMs; k++) {
+                this.pending.push({ at: this.now() + k * 120, run: () => {
+                  const o = { x: me.x, y: me.y };
+                  this.fxProjectiles.push({ id: `fp${this.nextId++}`, ownerId: 'me', team: 'blue', x: o.x, y: o.y, angle: ang, radius: shot.radius, fx: id, vx: dir.x * shot.speed, vy: dir.y * shot.speed, until: this.now() + (shot.range / shot.speed) * 1000 });
+                  this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'projectile', fx: shot.fx, from: o, speed: shot.speed });
+                } });
+              }
+            }
             break;
+          }
           default:
             break;
         }

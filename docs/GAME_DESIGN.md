@@ -65,7 +65,14 @@ Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay 
 - XP tích lũy để lên cấp: `[0, 280, 660, 1140, 1720, 2400, 3180, 4060, 5040, 6120]` (cấp 1→10).
 - XP nhận: lính cận 60, lính xa 30 (chia đều tướng phe mình trong bán kính 1400px); quái rừng 80–150; boss 400 cả đội; hạ tướng `150 + 40 × max(0, cấpĐịch − cấpMình)`.
 - **Vàng**: khởi đầu 500, +2/giây; lính 20 (cận) / 15 (xa) – chỉ người kết liễu; hạ tướng 300; trụ 150 cả đội.
-- **Trang bị**: ~12 món, tối đa 3 ô, mua khi ở nhà (bán kính 600px quanh nhà chính).
+- **Trang bị**: 16 món, tối đa 3 ô, mua khi ở nhà (bán kính 600px quanh nhà chính). Gồm 4 món hồi máu:
+
+| Món | Giá | Chỉ số / nội tại |
+|---|---|---|
+| Nhẫn Sự Sống | 400 | +5 hồi máu/giây |
+| Bình Linh Dược | 1000 | +120 máu, +8 hồi máu/giây |
+| Giáp Rêu Cổ (đỡ đòn/đấu sĩ) | 2400 | +400 máu, +12 hồi máu/giây; không nhận sát thương 5s → hồi 2% máu tối đa mỗi giây |
+| Nanh Hút Hồn (sát thủ/đấu sĩ) | 1700 | +40 sát thương, +3 hồi máu/giây; hạ gục tướng địch hồi ngay 10% máu tối đa |
 - **Sát thương**: vật lý giảm theo giáp, phép giảm theo kháng phép: `dmg × 100 / (100 + resist)`.
 - **Hồi sinh**: `6s + 2s × cấp`.
 - **Đã chốt thêm (M0)**: bán đồ hoàn 50%; giảm hồi chiêu tối đa 40%; suối hồi 10% máu tối đa/giây; đợt lính đầu ở giây 15; trụ và lính đánh 1 phát/giây; trụ nhà dùng chỉ số trụ trong; lính giáp/kháng phép 0; chiêu chọn mục tiêu mà không chỉ định thì lấy địch gần con trỏ nhất trong 120px, không có ai thì không tung và không tính hồi chiêu.
@@ -73,15 +80,15 @@ Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay 
 
 ### Chỉ số gốc theo hệ (cấp 1 / mỗi cấp thêm)
 
-| Hệ | HP | Công (AD) | Giáp | Kháng phép | Tốc đánh | Tầm | Tốc chạy |
-|---|---|---|---|---|---|---|---|
-| Đỡ đòn `tank` | 650 / +95 | 55 / +3 | 35 / +4 | 32 / +2 | 0.65 | 125 | 330 |
-| Đấu sĩ `fighter` | 580 / +85 | 62 / +4 | 30 / +3.5 | 30 / +1.5 | 0.70 | 135 | 340 |
-| Sát thủ `assassin` | 520 / +75 | 66 / +4 | 25 / +3 | 30 / +1.5 | 0.72 | 125 | 350 |
-| Pháp sư `mage` | 500 / +70 | 50 / +3 | 20 / +3 | 30 / +1 | 0.65 | 500 | 330 |
-| Xạ thủ `marksman` | 500 / +75 | 60 / +3 | 22 / +3 | 30 / +1 | 0.68 | 550 | 335 |
+| Hệ | HP | Công (AD) | Giáp | Kháng phép | Tốc đánh | Tầm | Tốc chạy | Hồi máu/giây |
+|---|---|---|---|---|---|---|---|---|
+| Đỡ đòn `tank` | 650 / +95 | 55 / +3 | 35 / +4 | 32 / +2 | 0.65 | 125 | 330 | 2.0 / +0.25 |
+| Đấu sĩ `fighter` | 580 / +85 | 62 / +4 | 30 / +3.5 | 30 / +1.5 | 0.70 | 135 | 340 | 1.6 / +0.2 |
+| Sát thủ `assassin` | 520 / +75 | 66 / +4 | 25 / +3 | 30 / +1.5 | 0.72 | 125 | 350 | 1.2 / +0.15 |
+| Pháp sư `mage` | 500 / +70 | 50 / +3 | 20 / +3 | 30 / +1 | 0.65 | 500 | 330 | 1.0 / +0.12 |
+| Xạ thủ `marksman` | 500 / +75 | 60 / +3 | 22 / +3 | 30 / +1 | 0.68 | 550 | 335 | 1.0 / +0.12 |
 
-Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/giây.
+Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/giây. Hồi máu = máu/giây khi còn sống (không vượt máu tối đa); đồ/buff có thể cộng thêm (`hpRegen`).
 
 ### Đặc tính hệ
 
@@ -123,7 +130,7 @@ Chiêu đánh số **1 / 2 / 3** (3 = ult). Mỗi tướng có nội tại.
 ### Đỡ đòn
 | id | Tên (thế giới) | Nội tại | 1 | 2 | 3 (ult) |
 |---|---|---|---|---|---|
-| `gorrum` | Gorrum – Golem đá (wild) | Đứng yên 2s → khiên đá 8% máu tối đa | Ném đá, choáng 0.75s | Hóa đá: khiên lớn, −30% tốc chạy 3s | Động đất: choáng mọi địch quanh mình (r=300) 1.25s |
+| `gorrum` | Gorrum – Golem đá (wild) | Bị tướng địch đánh hoặc máu < 40% (hoặc đứng yên 2s) → khiên 10% máu tối đa 3s, hồi 8s. Gốc +120 máu, +8 giáp, +6 kháng phép | Ném đá to (r=65, 1800px/s), choáng 0.75s | Hóa đá: khiên lớn, +15% tốc chạy 2s, làm chậm 30% địch quanh mình (r=300) 1.75s | Động đất: choáng mọi địch quanh mình (r=375) 1.25s, ra đòn 0.15s |
 | `atlas7` | Atlas-7 – Robot hộ vệ (machine) | Đòn thứ 4 choáng 0.5s | Móc kéo: kéo địch đầu tiên trúng | Lá chắn năng lượng phía trước chặn đạn 3s | Ép xung: lao 700px, hất tung địch trên đường 1s |
 | `thietnguu` | Thiết Ngưu – Võ tăng (east) | Đồng minh trong 500px +10 giáp | Kim chung tráo: khiên + khiêu khích địch r=250 1s | Húc 350px, đẩy lùi | Sư tử hống: câm lặng r=400 1.5s |
 

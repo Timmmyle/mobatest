@@ -139,7 +139,10 @@ export class GameAudio {
 
   private onCast(ev: CastFxEvent): void {
     if (ev.slot === 0) return; // basic attacks are driven by the snapshot
-    this.at(castSoundFor(ev), ev.from.x, ev.from.y, ev.casterId === this.snap?.local?.id ? 1 : 0.8);
+    const name = castSoundFor(ev);
+    // Machine-gun tracers fire many times a second: keep them quiet.
+    const vol = (ev.casterId === this.snap?.local?.id ? 1 : 0.8) * (name === 'castGun' ? 0.5 : 1);
+    this.at(name, ev.from.x, ev.from.y, vol);
   }
 
   private onAnnounce(ev: AnnounceEvent): void {

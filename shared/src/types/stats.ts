@@ -20,6 +20,12 @@ export interface Stats {
   cdr: number;
   /** Fraction of basic-attack damage healed. */
   lifesteal: number;
+  /**
+   * HP regenerated per second while alive (never above maxHp). Optional: units without it
+   * (minions, monsters, structures) do not regenerate. Heroes get a class base + growth
+   * (CLASS_BASE_STATS); items / buffs / statMods add flat or pct like any other stat.
+   */
+  hpRegen?: number;
 }
 
 /** Name of one stat. */

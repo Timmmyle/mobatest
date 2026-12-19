@@ -56,6 +56,7 @@ import {
   BOT_RECALL_SAFE_RADIUS,
   BOT_SHOP_INTERVAL_MS,
   BOT_UPGRADE_RATIO,
+  BOT_CHANNEL_AIM_RANGE,
   SIDESTEP_MS,
   STUCK_CHECK_MS,
   STUCK_MIN_MOVE,
@@ -186,6 +187,17 @@ export class HeroBot {
       this.stats.retreats++;
     } else if (this.mode === 'retreat' && hpPct >= BOT_RESUME_HP) this.mode = 'lane';
 
+    // channel with live aim (Rex 3): stand still and keep the cursor on the nearest enemy hero.
+    // A retreating bot walks away instead when the channel can be cancelled by moving.
+    const ch = hero.channel;
+    if (ch && ch.action.aim === 'live' && !(this.mode === 'retreat' && (ch.action.interruptedBy ?? ['cc']).includes('move'))) {
+      const foe = nearest(hero, this.enemyHeroes(hero), BOT_CHANNEL_AIM_RANGE);
+      const aim = foe ?? (hero.attackTargetId ? world.getUnit(hero.attackTargetId) : undefined);
+      if (aim) {
+        this.input(hero, { x: 0, y: 0 }, aim);
+        return;
+      }
+    }
     if (this.mode === 'retreat') {
       this.retreat(hero);
       return;

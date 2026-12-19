@@ -72,6 +72,10 @@ export class SkillFxLayer {
     const to: Vec2 = ev.to ?? ev.from;
     const life = Math.max(120, ev.durationMs ?? 300);
     const D = DEPTH_GROUND + 0.5;
+    if (ev.kind === 'dash' && ev.skillId === 'thietnguu_2') {
+      this.fxBullCharge(D, from, to, life);
+      return;
+    }
     if (this.spawnByFx(ev, D, from, to)) return;
     switch (ev.kind) {
       case 'projectile': {
@@ -232,11 +236,269 @@ export class SkillFxLayer {
       case 'smoke':
         smokePuff(this.scene, from.x, from.y);
         return true;
+      case 'goldenBell':
+        this.fxGoldenBell(D, from, ev.radius ?? 250);
+        return true;
+      case 'lionRoar':
+        this.fxLionRoar(D, from, ev.radius ?? 400);
+        return true;
+      case 'spearThrust':
+        this.fxSpearThrust(D, from, to, ev.width ?? 70);
+        return true;
+      case 'spearSpin':
+        this.fxSpearSpin(D, from, ev.radius ?? 250);
+        return true;
+      case 'shadowClaw':
+        this.fxShadowClaw(D, from, to, ev.radius ?? 260, ev.angleDeg ?? 80);
+        return true;
+      case 'iceRing':
+        this.fxIceRing(D, to, ev.radius ?? 200);
+        return true;
+      case 'scatterShot':
+        this.fxScatterShot(D, from, to, ev.radius ?? 450, ev.angleDeg ?? 50);
+        return true;
+      case 'grenade':
+        if (ev.kind !== 'circle') return false; // launch = generic muzzle flash; the blast is the circle event
+        this.fxGrenadeBlast(D, to, ev.radius ?? 180);
+        return true;
+      case 'machineGun': {
+        // Tiny muzzle spark (fires ~10x/s while channeling).
+        const g = this.gfx(D + 0.2);
+        g.fillStyle(0xfde047, 0.95).fillCircle(0, 0, 7);
+        g.fillStyle(0xffffff, 1).fillCircle(0, 0, 3.5);
+        g.setPosition(from.x, from.y);
+        this.add([g], 90, (k) => g.setAlpha(1 - k));
+        return true;
+      }
       case 'stoneSkin':
-        return true; // drawn on the entity while the shield lasts
+        this.fxStoneRing(D, from, ev.radius ?? 300);
+        return true;
+      case 'nightfall':
+      case 'blizzard':
+        return true; // persistent zones, drawn from snapshot.zones (drawZone)
       default:
         return false;
     }
+  }
+
+  /** Thiết Ngưu 1: golden bell ring around the caster (r250). */
+  private fxGoldenBell(D: number, c: Vec2, r: number): void {
+    const g = this.gfx(D);
+    g.fillStyle(0xfcd34d, 0.22).fillCircle(0, 0, r);
+    g.lineStyle(4, 0xfbbf24, 1).strokeCircle(0, 0, r);
+    g.lineStyle(2, 0xfff7d6, 0.9).strokeCircle(0, 0, r * 0.82);
+    g.setPosition(c.x, c.y);
+    // Bell glyph rising above the caster.
+    const bell = this.gfx(DEPTH_GROUND + 0.95);
+    bell.fillStyle(0xfbbf24, 1).fillTriangle(-14, 0, 14, 0, 0, -26);
+    bell.fillRect(-16, -2, 32, 5);
+    bell.fillStyle(0x92400e, 1).fillCircle(0, 6, 4);
+    bell.lineStyle(2, 0x78350f, 1).strokeTriangle(-14, 0, 14, 0, 0, -26);
+    bell.setPosition(c.x, c.y - 40);
+    this.add([g, bell], 650, (k) => {
+      g.setAlpha(1 - k).setScale(0.35 + 0.65 * Math.min(1, k * 2.5));
+      bell.setAlpha(1 - k * k).setY(c.y - 40 - k * 30).setRotation(Math.sin(k * 24) * 0.25 * (1 - k));
+    });
+  }
+
+  /** Thiết Ngưu 3: three shockwave rings out to r400 with a short screen shake. */
+  private fxLionRoar(D: number, c: Vec2, r: number): void {
+    const objs: Phaser.GameObjects.Graphics[] = [];
+    for (let i = 0; i < 3; i++) {
+      const g = this.gfx(D + i * 0.01);
+      g.lineStyle(6 - i, i === 0 ? 0xfff7d6 : 0xf97316, 1).strokeCircle(0, 0, r);
+      g.setPosition(c.x, c.y);
+      objs.push(g);
+    }
+    const fill = this.gfx(D - 0.01);
+    fill.fillStyle(0xf97316, 0.2).fillCircle(0, 0, r);
+    fill.setPosition(c.x, c.y);
+    objs.push(fill);
+    this.add(objs, 700, (k) => {
+      for (let i = 0; i < 3; i++) {
+        const kk = Math.min(1, Math.max(0, k * 1.6 - i * 0.18));
+        objs[i]!.setScale(0.1 + 0.9 * kk).setAlpha(kk >= 1 ? Math.max(0, 1 - (k - 0.62) * 2.6) : 1 - kk * 0.4);
+      }
+      fill.setAlpha(1 - k);
+    });
+    const cam = this.scene.cameras.main;
+    if (Math.hypot(c.x - (cam.scrollX + cam.width / 2), c.y - (cam.scrollY + cam.height / 2)) < 700) cam.shake(200, 0.004);
+  }
+
+  /** Thiết Ngưu 2 (dash, no fx key): bull charge, dust trail plus horn chevrons. */
+  private fxBullCharge(D: number, from: Vec2, to: Vec2, life: number): void {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const g = this.gfx(D);
+    g.fillStyle(0xd6b98c, 0.3);
+    g.lineStyle(0, 0, 0);
+    g.beginPath();
+    const nx = -dy / len;
+    const ny = dx / len;
+    g.moveTo(from.x + nx * 40, from.y + ny * 40).lineTo(to.x + nx * 20, to.y + ny * 20).lineTo(to.x - nx * 20, to.y - ny * 20).lineTo(from.x - nx * 40, from.y - ny * 40).closePath().fillPath();
+    g.lineStyle(5, 0xfbbf24, 0.9);
+    for (let i = 1; i <= 4; i++) {
+      const t = i / 4;
+      const px = from.x + dx * t;
+      const py = from.y + dy * t;
+      g.lineBetween(px - dx / len * 14 + nx * 18, py - dy / len * 14 + ny * 18, px, py).lineBetween(px - dx / len * 14 - nx * 18, py - dy / len * 14 - ny * 18, px, py);
+    }
+    this.add([g], Math.max(life, 320), (k) => g.setAlpha(1 - k));
+  }
+
+  /** Ragna 1: spear streak (thin shaft + tip) over the faint hit lane. */
+  private fxSpearThrust(D: number, from: Vec2, to: Vec2, w: number): void {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    const len = Math.hypot(dx, dy) || 450;
+    const g = this.gfx(D);
+    g.fillStyle(0x86efac, 0.18).fillRect(0, -w / 2, len, w);
+    g.lineStyle(3, 0x14532d, 0.7).strokeRect(0, -w / 2, len, w);
+    g.lineStyle(6, 0x92400e, 1).lineBetween(0, 0, len - 26, 0);
+    g.fillStyle(0xe5e7eb, 1).fillTriangle(len - 30, -12, len - 30, 12, len + 8, 0);
+    g.lineStyle(2, 0x111827, 1).strokeTriangle(len - 30, -12, len - 30, 12, len + 8, 0);
+    g.setPosition(from.x, from.y).setRotation(Math.atan2(dy, dx));
+    this.add([g], 320, (k) => g.setAlpha(1 - k * k).setScale(0.6 + 0.4 * Math.min(1, k * 4), 1));
+  }
+
+  /** Ragna 2: spear sweeping a full circle around the caster. */
+  private fxSpearSpin(D: number, c: Vec2, r: number): void {
+    const base = this.gfx(D);
+    base.fillStyle(0x4ade80, 0.16).fillCircle(0, 0, r);
+    base.lineStyle(3, 0x15803d, 0.9).strokeCircle(0, 0, r);
+    base.setPosition(c.x, c.y);
+    const spear = this.gfx(D + 0.02);
+    spear.lineStyle(6, 0x92400e, 1).lineBetween(0, 0, r - 16, 0);
+    spear.fillStyle(0xe5e7eb, 1).fillTriangle(r - 20, -10, r - 20, 10, r + 6, 0);
+    for (let i = 1; i <= 5; i++) {
+      spear.lineStyle(10, 0xbbf7d0, 0.28 - i * 0.045).beginPath().arc(0, 0, r - 20, -i * 0.28, -(i - 1) * 0.28, false).strokePath();
+    }
+    spear.setPosition(c.x, c.y);
+    this.add([base, spear], 480, (k) => {
+      spear.setRotation(k * Math.PI * 2 * 1.5).setAlpha(1 - k * k);
+      base.setAlpha(1 - k);
+    });
+  }
+
+  /** Vesk 1: three violet claw slashes fanned across the cone. */
+  private fxShadowClaw(D: number, c: Vec2, to: Vec2, r: number, deg: number): void {
+    const ang = Math.atan2(to.y - c.y, to.x - c.x);
+    const half = Phaser.Math.DegToRad(deg) / 2;
+    const g = this.gfx(D);
+    g.fillStyle(0x2e1065, 0.32);
+    g.beginPath().moveTo(0, 0).arc(0, 0, r, ang - half, ang + half, false).closePath().fillPath();
+    for (let i = 0; i < 3; i++) {
+      const a = ang + (i - 1) * half * 0.62;
+      g.lineStyle(9, 0x7c3aed, 0.55).beginPath().arc(0, 0, r * (0.9 - Math.abs(i - 1) * 0.08), a - 0.2, a + 0.2, false).strokePath();
+      g.lineStyle(3, 0xf5f3ff, 1).beginPath().arc(0, 0, r * (0.9 - Math.abs(i - 1) * 0.08), a - 0.2, a + 0.2, false).strokePath();
+    }
+    g.setPosition(c.x, c.y);
+    this.add([g], 340, (k) => g.setAlpha(1 - k).setScale(0.85 + 0.15 * Math.min(1, k * 3)));
+  }
+
+  /** Nguyệt Cơ 2 blast (after the 1s telegraph): crystal burst with ice spikes. */
+  private fxIceRing(D: number, c: Vec2, r: number): void {
+    const g = this.gfx(D);
+    g.fillStyle(0xbae6fd, 0.4).fillCircle(0, 0, r);
+    g.lineStyle(4, 0xe0f2fe, 1).strokeCircle(0, 0, r);
+    g.fillStyle(0xe0f2fe, 0.9);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + 0.15;
+      const l = r * (0.5 + 0.35 * (((i * 5) % 3) / 2));
+      g.fillTriangle(Math.cos(a) * 8 + Math.cos(a + 1.57) * 7, Math.sin(a) * 8 + Math.sin(a + 1.57) * 7, Math.cos(a) * 8 - Math.cos(a + 1.57) * 7, Math.sin(a) * 8 - Math.sin(a + 1.57) * 7, Math.cos(a) * l, Math.sin(a) * l);
+    }
+    g.lineStyle(2, 0x38bdf8, 0.9).strokeCircle(0, 0, r * 0.6);
+    g.setPosition(c.x, c.y);
+    this.add([g], 700, (k) => g.setAlpha(1 - k * k).setScale(0.4 + 0.6 * Math.min(1, k * 4)));
+  }
+
+  /** Rex 1 / passive: fan of pellet streaks inside the cone. */
+  private fxScatterShot(D: number, c: Vec2, to: Vec2, r: number, deg: number): void {
+    const ang = Math.atan2(to.y - c.y, to.x - c.x);
+    const half = Phaser.Math.DegToRad(deg) / 2;
+    const g = this.gfx(D);
+    g.fillStyle(0xfde047, 0.16);
+    g.beginPath().moveTo(0, 0).arc(0, 0, r, ang - half, ang + half, false).closePath().fillPath();
+    g.lineStyle(2, 0xfbbf24, 0.8).strokePath();
+    for (let i = 0; i < 9; i++) {
+      const a = ang - half + (half * 2 * (i + 0.5)) / 9;
+      const l = r * (0.7 + 0.3 * ((i * 7) % 4) / 3);
+      g.lineStyle(3, 0xffffff, 0.95).lineBetween(Math.cos(a) * 30, Math.sin(a) * 30, Math.cos(a) * l, Math.sin(a) * l);
+      g.fillStyle(0xfbbf24, 1).fillCircle(Math.cos(a) * l, Math.sin(a) * l, 3);
+    }
+    g.setPosition(c.x, c.y);
+    this.add([g], 260, (k) => g.setAlpha(1 - k));
+  }
+
+  /** Rex 2 blast: fire burst, shock ring and outward push arrows. */
+  private fxGrenadeBlast(D: number, c: Vec2, r: number): void {
+    const g = this.gfx(D);
+    g.fillStyle(0xf97316, 0.45).fillCircle(0, 0, r);
+    g.fillStyle(0xfde047, 0.7).fillCircle(0, 0, r * 0.55);
+    g.fillStyle(0xffffff, 0.9).fillCircle(0, 0, r * 0.22);
+    g.lineStyle(4, 0x7c2d12, 1).strokeCircle(0, 0, r);
+    g.lineStyle(3, 0xffffff, 0.9);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      g.lineBetween(Math.cos(a) * r * 0.62, Math.sin(a) * r * 0.62, Math.cos(a) * r * 0.9, Math.sin(a) * r * 0.9);
+    }
+    g.setPosition(c.x, c.y);
+    this.add([g], 480, (k) => g.setAlpha(1 - k * k).setScale(0.45 + 0.55 * Math.min(1, k * 3.5)));
+    const cam = this.scene.cameras.main;
+    if (Math.hypot(c.x - (cam.scrollX + cam.width / 2), c.y - (cam.scrollY + cam.height / 2)) < 600) cam.shake(140, 0.003);
+  }
+
+  /** Gorrum 2: stone slow ring (r300): dust ripple with pebbles flung outward. */
+  private fxStoneRing(D: number, c: Vec2, r: number): void {
+    const g = this.gfx(D);
+    g.fillStyle(0x78716c, 0.26).fillCircle(0, 0, r);
+    g.lineStyle(5, 0x57534e, 1).strokeCircle(0, 0, r);
+    g.lineStyle(2, 0xd6d3d1, 0.8).strokeCircle(0, 0, r * 0.86);
+    g.setPosition(c.x, c.y);
+    const chips = this.gfx(D + 0.02);
+    chips.fillStyle(0xa8a29e, 1).lineStyle(2, 0x292524, 1);
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 + 0.2;
+      chips.fillRect(Math.cos(a) * r * 0.9 - 4, Math.sin(a) * r * 0.9 - 4, 8, 8).strokeRect(Math.cos(a) * r * 0.9 - 4, Math.sin(a) * r * 0.9 - 4, 8, 8);
+    }
+    chips.setPosition(c.x, c.y);
+    this.add([g, chips], 800, (k) => {
+      const e = Math.min(1, k * 2.4);
+      g.setScale(0.2 + 0.8 * e).setAlpha(1 - k * k);
+      chips.setScale(0.2 + 0.8 * e).setAlpha(1 - k);
+    });
+  }
+
+  /** Vesk 3: big dim dome, dim for both teams; the rim is red to enemies, violet to allies. */
+  private paintNightfall(g: Phaser.GameObjects.Graphics, r: number, edge: number): void {
+    for (let i = 0; i < 4; i++) g.fillStyle(0x0b0618, 0.14).fillCircle(0, 0, r * (1 - i * 0.12));
+    g.fillStyle(0x1e1b4b, 0.12).fillCircle(0, 0, r * 0.4);
+    g.lineStyle(4, edge, 0.95).strokeCircle(0, 0, r);
+    g.lineStyle(2, 0xa78bfa, 0.5).strokeCircle(0, 0, r * 0.97);
+    g.fillStyle(0xddd6fe, 0.8);
+    for (let i = 0; i < 28; i++) {
+      const a = i * 2.399;
+      const d = r * Math.sqrt((i + 0.5) / 28) * 0.92;
+      g.fillRect(Math.round(Math.cos(a) * d), Math.round(Math.sin(a) * d), 2, 2);
+    }
+  }
+
+  /** Nguyệt Cơ 3: pale blizzard disc with snow specks (the zone graphic slowly rotates, see sync). */
+  private paintBlizzard(g: Phaser.GameObjects.Graphics, r: number, edge: number): void {
+    g.fillStyle(0xbae6fd, 0.26).fillCircle(0, 0, r);
+    g.fillStyle(0xe0f2fe, 0.14).fillCircle(0, 0, r * 0.62);
+    g.lineStyle(4, edge, 0.95).strokeCircle(0, 0, r);
+    g.lineStyle(2, 0xffffff, 0.45).strokeCircle(0, 0, r * 0.78);
+    g.fillStyle(0xffffff, 0.95);
+    for (let i = 0; i < 70; i++) {
+      const a = i * 2.399;
+      const d = r * Math.sqrt((i + 0.5) / 70) * 0.96;
+      const s = i % 3 === 0 ? 4 : 2;
+      g.fillRect(Math.round(Math.cos(a) * d), Math.round(Math.sin(a) * d), s, s);
+    }
+    g.lineStyle(3, 0xe0f2fe, 0.5);
+    for (let i = 0; i < 3; i++) g.beginPath().arc(0, 0, r * (0.35 + i * 0.22), i * 2.1, i * 2.1 + 1.6, false).strokePath();
   }
 
   private drawZone(g: Phaser.GameObjects.Graphics, z: ZoneView): void {
@@ -245,6 +507,11 @@ export class SkillFxLayer {
     const myTeam = frame.snap?.local?.team;
     const edge = myTeam && team !== myTeam ? ENEMY_RED : stroke;
     g.clear();
+    if (z.shape === 'circle' && (z.fx === 'nightfall' || z.fx === 'blizzard')) {
+      if (z.fx === 'nightfall') this.paintNightfall(g, z.radius, edge);
+      else this.paintBlizzard(g, z.radius, edge);
+      return;
+    }
     g.fillStyle(shade(fill, 0.9), 0.3);
     g.lineStyle(3, edge, 0.95);
     if (z.shape === 'circle') {
@@ -272,7 +539,7 @@ export class SkillFxLayer {
       const left = z.endsAt - snap.timeMs;
       const fade = left < ZONE_FADE_MS ? Math.max(0, left / ZONE_FADE_MS) : 1;
       const pulse = 0.88 + 0.12 * Math.sin(now / 180);
-      it.g.setPosition(Math.round(z.x), Math.round(z.y)).setRotation(z.shape === 'rect' ? z.angle : 0).setAlpha(fade * pulse);
+      it.g.setPosition(Math.round(z.x), Math.round(z.y)).setRotation(z.shape === 'rect' ? z.angle : z.fx === 'blizzard' ? now / 3000 : 0).setAlpha(fade * (z.fx === 'nightfall' ? 1 : pulse));
     }
     for (const [id, it] of this.zones) {
       if (!it.seen) {

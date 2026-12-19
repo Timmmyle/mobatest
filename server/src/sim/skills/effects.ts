@@ -126,7 +126,15 @@ export function applyEffect(world: World, e: EffectDef, ctx: SkillCtx, target: S
       return 0;
     }
     case 'status': {
-      const origin = e.origin === 'center' && extra.center ? extra.center : caster ? { x: caster.x, y: caster.y } : extra.center;
+      // 'aim': push along the skill direction (origin just behind the recipient on the aim line)
+      const origin =
+        e.origin === 'aim'
+          ? { x: r.x - ctx.dir.x, y: r.y - ctx.dir.y }
+          : e.origin === 'center' && extra.center
+            ? extra.center
+            : caster
+              ? { x: caster.x, y: caster.y }
+              : extra.center;
       applyStatus(world, r, e.status, extra.whileInsideUntil !== undefined ? extra.whileInsideUntil - world.timeMs : scalarAt(e.durationMs, rank), {
         sourceId: ctx.casterId,
         sourceTeam: ctx.team,

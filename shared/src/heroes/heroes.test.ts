@@ -16,13 +16,13 @@ function walk(node: unknown, visit: (n: Record<string, unknown>) => void): void 
 const maxOf = (v: unknown): number => (Array.isArray(v) ? Math.max(...v) : (v as number));
 const arrays = (skill: unknown): number[][] => {
   const out: number[][] = [];
-  walk(skill, (n) => Object.values(n).forEach((v) => Array.isArray(v) && typeof v[0] === 'number' && out.push(v)));
+  walk(skill, (n) => Object.entries(n).forEach(([k, v]) => k !== 'slots' && Array.isArray(v) && typeof v[0] === 'number' && out.push(v)));
   return out;
 };
 
 describe('hero data', () => {
   it('registers all heroes and getHero works', () => {
-    expect(Object.keys(HEROES).sort()).toEqual(['aldric', 'elara', 'gorrum', 'kage', 'pyra']);
+    expect(Object.keys(HEROES).sort()).toEqual(['aldric', 'elara', 'gorrum', 'kage', 'nguyetco', 'pyra', 'ragna', 'rex', 'thietnguu', 'vesk']);
     expect(getHero('pyra')?.id).toBe('pyra');
     expect(getHero('nope')).toBeUndefined();
   });

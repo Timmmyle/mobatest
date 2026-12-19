@@ -32,7 +32,7 @@ import { pushOutOfObstacles } from '../obstacles';
 import { dealDamage } from '../skills/effects';
 import { BASIC_PROJECTILE_RADIUS, CAMP_SPREAD, MONSTER_PROJECTILE_SPEED, MONSTER_RETURN_SPEED_MULT } from '../tuning';
 import type { SimCamp, SimHero, SimNpc, SimSummon, SimUnit } from '../types';
-import { canAttack, canMove, isHero, isTargetableBy, newUnitFields } from '../units';
+import { canAttack, canChase, canMove, isHero, isTargetableBy, newUnitFields, tauntSourceOf } from '../units';
 import type { World } from '../World';
 import { edgeDistance } from './combat';
 import { grantGold, grantTeamXp, grantXp } from './progression';
@@ -225,6 +225,13 @@ export function jungleAiSystem(world: World): void {
   for (const camp of world.camps) {
     if (camp.alive.length === 0) continue;
     // drop attackers that are gone; nobody left → reset
+    // a taunted monster fights its taunter (and the camp joins in)
+    for (const id of camp.alive) {
+      const m = world.npcs.get(id);
+      if (!m || m.dead || m.monster?.returning) continue;
+      const t = tauntSourceOf(world, m);
+      if (t && validAggro(t)) camp.aggro.set(t.id, world.timeMs);
+    }
     for (const id of [...camp.aggro.keys()]) if (!validAggro(world.getUnit(id))) camp.aggro.delete(id);
     const engaged = camp.aggro.size > 0;
     let leashed = false;
@@ -243,12 +250,13 @@ export function jungleAiSystem(world: World): void {
         continue;
       }
       if (!engaged) continue;
-      const target = nearestAggro(world, camp, m);
+      const taunter = tauntSourceOf(world, m);
+      const target = taunter && validAggro(taunter) ? taunter : nearestAggro(world, camp, m);
       if (!target) continue;
       m.targetId = target.id;
       if (edgeDistance(m, target) > m.stats.attackRange) {
         m.windupEndsAt = 0;
-        if (canMove(m)) walk(world, m, target.x, target.y, m.radius + target.radius + m.stats.attackRange - 1, m.stats.moveSpeed);
+        if (canChase(m)) walk(world, m, target.x, target.y, m.radius + target.radius + m.stats.attackRange - 1, m.stats.moveSpeed);
       } else monsterAttack(world, m, target);
       if (Math.hypot(m.x - camp.x, m.y - camp.y) > JUNGLE_LEASH_RANGE) leashed = true;
     }

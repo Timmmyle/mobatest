@@ -72,6 +72,11 @@ export function canApproach(u: SimUnit): boolean {
   return true;
 }
 
+/** Walking toward an attack target allowed: free movement, or a taunted unit chasing its taunter (npc AIs). */
+export function canChase(u: SimUnit): boolean {
+  return canMove(u) || (hasStatus(u, 'taunt') && canApproach(u));
+}
+
 /** Basic attacks allowed. */
 export function canAttack(u: SimUnit): boolean {
   if (u.dead || u.motion) return false;
@@ -107,6 +112,14 @@ export function matchesFilterAlive(casterId: string, team: Team | 'neutral', u: 
   return !STRUCTURES.includes(u.kind);
 }
 
+/** Taunt source of `u` while it is alive (forced attack target), else undefined. */
+export function tauntSourceOf(world: World, u: SimUnit): SimUnit | undefined {
+  const t = statusOf(u, 'taunt');
+  if (!t) return undefined;
+  const src = world.getUnit(t.sourceId);
+  return src && !src.dead ? src : undefined;
+}
+
 /** Evaluates a Condition. `caster` = effect owner, `target` = recipient. */
 export function checkCondition(world: World, cond: Condition | undefined, caster: SimUnit | undefined, target: SimUnit | undefined): boolean {
   if (!cond) return true;
@@ -126,6 +139,8 @@ export function checkCondition(world: World, cond: Condition | undefined, caster
   if (cond.casterInJungle !== undefined && (!caster || caster.inJungle !== cond.casterInJungle)) return false;
   if (cond.casterStationaryMs !== undefined && (!caster || now - caster.lastMovedAt < cond.casterStationaryMs)) return false;
   if (cond.casterOutOfCombatMs !== undefined && (!caster || now - caster.lastCombatAt < cond.casterOutOfCombatMs)) return false;
+  if (cond.casterNotDamagedMs !== undefined && (!caster || now - caster.lastDamagedAt < cond.casterNotDamagedMs)) return false;
+  if (cond.anyOf && cond.anyOf.length > 0 && !cond.anyOf.some((c) => checkCondition(world, c, caster, target))) return false;
   return true;
 }
 

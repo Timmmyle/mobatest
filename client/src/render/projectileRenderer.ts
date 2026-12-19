@@ -22,13 +22,20 @@ export class ProjectileLayer {
     const dx = Math.cos(p.angle);
     const dy = Math.sin(p.angle);
     const rock = name === 'rockThrow';
-    const r = rock ? 16 : 9;
+    const nade = name === 'grenade';
+    const r = rock ? 16 : nade ? 11 : 9;
     g.fillStyle(0x000000, 0.3).fillEllipse(0, 0, r * 1.6, r * 0.8);
-    const trail = rock ? 0xa8a29e : 0xc4b5fd;
+    const trail = rock ? 0xa8a29e : nade ? 0x78716c : 0xc4b5fd;
     for (let i = 4; i >= 1; i--) {
       g.fillStyle(trail, 0.1 + (4 - i) * 0.05).fillCircle(-dx * i * r * 0.8, -FLY_H - dy * i * r * 0.8, r * (rock ? 0.8 : 0.35) * (1 - i * 0.14));
     }
-    if (rock) {
+    if (nade) {
+      // Olive grenade with a pin and a hot spot.
+      spin.fillStyle(0x4d5d2a, 1).fillCircle(0, 0, r);
+      spin.lineStyle(2, 0x1a2e05, 1).strokeCircle(0, 0, r);
+      spin.fillStyle(0x9ca3af, 1).fillRect(-3, -r - 4, 6, 5);
+      spin.fillStyle(0xfb923c, 1).fillCircle(r * 0.35, -r * 0.3, 2.5);
+    } else if (rock) {
       // Chunky irregular stone.
       const pts = [[-1, -0.3], [-0.5, -1], [0.5, -0.9], [1, -0.1], [0.6, 0.9], [-0.6, 0.8]].map(([a, b]) => new Phaser.Math.Vector2(a! * r, b! * r));
       spin.fillStyle(0x78716c, 1).fillPoints(pts, true);
@@ -43,7 +50,7 @@ export class ProjectileLayer {
       spin.lineStyle(2, 0x4c1d95, 1).strokePoints(pts, true);
       spin.fillStyle(0x4c1d95, 1).fillCircle(0, 0, 2);
     }
-    return { g, spin, rate: rock ? 0.35 : 0.9 };
+    return { g, spin, rate: rock ? 0.35 : nade ? 0.5 : 0.9 };
   }
 
   private create(p: ProjectileLike): Phaser.GameObjects.Graphics {
@@ -54,6 +61,11 @@ export class ProjectileLayer {
     }
     if (p.fx === 'tower') {
       this.paintTowerBolt(g, p);
+      return g;
+    }
+    const named = projectileFxName(p.fx);
+    if (named === 'iceArrow' || named === 'javelin' || named === 'machineGun') {
+      this.paintBolt(g, p, named);
       return g;
     }
     // Skill projectiles (fx = skill id): hero world color with the caster's stroke; basic attacks keep the team color.
@@ -78,6 +90,33 @@ export class ProjectileLayer {
     g.lineStyle(2, fx ? fx.stroke : col, 1);
     g.strokeCircle(0, -FLY_H, r);
     return g;
+  }
+
+  /** Oriented bolts: ice shard, javelin, machine-gun tracer. Drawn pointing along p.angle (g itself is not rotated). */
+  private paintBolt(g: Phaser.GameObjects.Graphics, p: ProjectileLike, name: 'iceArrow' | 'javelin' | 'machineGun'): void {
+    const dx = Math.cos(p.angle);
+    const dy = Math.sin(p.angle);
+    const nx = -dy;
+    const ny = dx;
+    const at = (a: number, b: number): Phaser.Math.Vector2 => new Phaser.Math.Vector2(dx * a + nx * b, -FLY_H + dy * a + ny * b);
+    g.fillStyle(0x000000, 0.3).fillEllipse(0, 0, 14, 7);
+    if (name === 'machineGun') {
+      g.lineStyle(3, 0xfbbf24, 0.5).lineBetween(-dx * 18, -FLY_H - dy * 18, 0, -FLY_H);
+      g.lineStyle(2, 0xffffff, 1).lineBetween(-dx * 8, -FLY_H - dy * 8, dx * 4, -FLY_H + dy * 4);
+      g.fillStyle(0xfde047, 1).fillCircle(dx * 4, -FLY_H + dy * 4, 2.5);
+    } else if (name === 'javelin') {
+      g.lineStyle(5, 0x92400e, 1).lineBetween(-dx * 30, -FLY_H - dy * 30, dx * 20, -FLY_H + dy * 20);
+      g.fillStyle(0xe5e7eb, 1).fillPoints([at(18, -7), at(36, 0), at(18, 7)], true);
+      g.lineStyle(2, 0x111827, 1).strokePoints([at(18, -7), at(36, 0), at(18, 7)], true);
+      g.fillStyle(0xef4444, 1).fillPoints([at(-30, 0), at(-38, -6), at(-34, 0), at(-38, 6)], true);
+      g.lineStyle(3, 0xbbf7d0, 0.35).lineBetween(-dx * 70, -FLY_H - dy * 70, -dx * 32, -FLY_H - dy * 32);
+    } else {
+      for (let i = 4; i >= 1; i--) g.fillStyle(0xbae6fd, 0.1 + (4 - i) * 0.06).fillCircle(-dx * i * 12, -FLY_H - dy * i * 12, 9 - i * 1.5);
+      const pts = [at(-18, 0), at(-4, -9), at(24, 0), at(-4, 9)];
+      g.fillStyle(0xa5f3fc, 1).fillPoints(pts, true);
+      g.lineStyle(2, 0x0369a1, 1).strokePoints(pts, true);
+      g.lineStyle(2, 0xffffff, 1).lineBetween(-dx * 10, -FLY_H - dy * 10, dx * 16, -FLY_H + dy * 16);
+    }
   }
 
   /** Minion arrow: small team-colored dart with a short trail, no glow. */
@@ -118,7 +157,7 @@ export class ProjectileLayer {
       let it = this.items.get(p.id);
       if (!it) {
         const name = projectileFxName(p.fx);
-        if (name === 'rockThrow' || name === 'dart') {
+        if (name === 'rockThrow' || name === 'dart' || name === 'grenade') {
           const sp = this.createSpinner(p, name);
           it = { g: sp.g, spin: sp.spin, rate: sp.rate, seen: true };
         } else {

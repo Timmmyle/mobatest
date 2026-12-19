@@ -13,6 +13,15 @@ describe('castSoundFor', () => {
     expect(castSoundFor({ fx: 'smoke', kind: 'self' })).toBe('castSmoke');
     expect(castSoundFor({ fx: 'dart', kind: 'projectile' })).toBe('castArrow');
     expect(castSoundFor({ fx: 'assassinate', kind: 'target' })).toBe('castSlash');
+    expect(castSoundFor({ fx: 'goldenBell', kind: 'circle' })).toBe('castBell');
+    expect(castSoundFor({ fx: 'lionRoar', kind: 'circle' })).toBe('castRoar');
+    expect(castSoundFor({ fx: 'iceArrow', kind: 'projectile' })).toBe('castIce');
+    expect(castSoundFor({ fx: 'blizzard', kind: 'zone' })).toBe('castIce');
+    expect(castSoundFor({ fx: 'machineGun', kind: 'projectile' })).toBe('castGun');
+    expect(castSoundFor({ fx: 'grenade', kind: 'circle' })).toBe('castBoom');
+    expect(castSoundFor({ fx: 'grenade', kind: 'projectile' })).toBe('castDash');
+    expect(castSoundFor({ fx: 'spearSpin', kind: 'circle' })).toBe('castSlash');
+    expect(castSoundFor({ fx: 'shadowClaw', kind: 'cone' })).toBe('castSlash');
     expect(castSoundFor({ kind: 'dash' })).toBe('castDash');
     expect(castSoundFor({ kind: 'self' })).toBe('castGeneric');
   });

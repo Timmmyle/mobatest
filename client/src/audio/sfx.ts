@@ -71,6 +71,33 @@ export const SFX = {
     s.tone({ type: 'triangle', f0: 330 * p, f1: 560 * p, t: t + 0.04, dur: 0.14, vol: 0.14 * g });
     return 200;
   },
+  castIce: (s, t, g, p) => {
+    arp(s, t, [1320, 1760, 2093], 0.045, 'triangle', 0.1 * g, p);
+    s.noise({ filter: 'highpass', f0: 4200, f1: 2200, t, dur: 0.22, vol: 0.12 * g });
+    return 260;
+  },
+  castGun: (s, t, g, p) => {
+    s.noise({ filter: 'bandpass', f0: 2200 * p, f1: 900, q: 1, t, dur: 0.05, vol: 0.18 * g });
+    s.tone({ type: 'square', f0: 260 * p, f1: 90, t, dur: 0.05, vol: 0.07 * g });
+    return 60;
+  },
+  castBoom: (s, t, g, p) => {
+    s.noise({ filter: 'lowpass', f0: 1800, f1: 120, t, dur: 0.4, vol: 0.36 * g });
+    s.tone({ type: 'sawtooth', f0: 130 * p, f1: 38, t, dur: 0.35, vol: 0.18 * g });
+    return 450;
+  },
+  castRoar: (s, t, g, p) => {
+    s.tone({ type: 'sawtooth', f0: 120 * p, f1: 70, t, dur: 0.6, vol: 0.2 * g });
+    s.tone({ type: 'square', f0: 180 * p, f1: 90, t: t + 0.03, dur: 0.5, vol: 0.1 * g });
+    s.noise({ filter: 'bandpass', f0: 700, f1: 300, q: 0.7, t, dur: 0.55, vol: 0.22 * g });
+    return 650;
+  },
+  castBell: (s, t, g, p) => {
+    s.tone({ type: 'triangle', f0: 880 * p, t, dur: 0.5, vol: 0.14 * g });
+    s.tone({ f0: 1320 * p, t, dur: 0.35, vol: 0.07 * g });
+    s.tone({ type: 'triangle', f0: 2217 * p, t, dur: 0.2, vol: 0.05 * g });
+    return 520;
+  },
   castFail: (s, t, g) => {
     s.tone({ f0: 160, f1: 110, t, dur: 0.1, vol: 0.12 * g });
     return 120;

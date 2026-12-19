@@ -6,6 +6,7 @@
  *                                             statMods / auras)
  *   moveSpeed × (1 − strongest slow)          slows never add up (ARCHITECTURE §6.6)
  *   cdr ≤ MAX_CDR
+ *   hpRegen (HP/s, optional: units without it never regenerate; applied by the economy system)
  * Heroes' base stats come from heroStatsAtLevel (class + HeroDef overrides + marksman trait).
  * Assigning a new object to `unit.stats` from outside (tests / dev tools) replaces the base stats.
  * When maxHp changes, current HP keeps its missing amount when growing and is clamped when shrinking.
@@ -16,7 +17,7 @@ import { checkCondition, isHero, matchesFilter } from '../units';
 import type { World } from '../World';
 import { itemPassives, ownedItems } from './shop';
 
-const KEYS: readonly StatKey[] = ['maxHp', 'ad', 'ap', 'armor', 'mr', 'attackSpeed', 'attackRange', 'moveSpeed', 'cdr', 'lifesteal'];
+const KEYS: readonly StatKey[] = ['maxHp', 'ad', 'ap', 'armor', 'mr', 'attackSpeed', 'attackRange', 'moveSpeed', 'cdr', 'lifesteal', 'hpRegen'];
 
 /** Strongest active slow (0..1). */
 export function slowOf(u: SimUnit): number {
@@ -88,7 +89,7 @@ export function computeStats(world: World, u: SimUnit): Stats {
     const f = flat[k];
     const p = pct[k];
     if (f === undefined && p === undefined) continue;
-    out[k] = (out[k] + (f ?? 0)) * (1 + (p ?? 0));
+    out[k] = ((out[k] ?? 0) + (f ?? 0)) * (1 + (p ?? 0));
   }
   const slow = slowOf(u);
   if (slow > 0) out.moveSpeed *= 1 - slow;

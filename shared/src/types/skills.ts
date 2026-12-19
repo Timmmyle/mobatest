@@ -242,7 +242,10 @@ export type HookEvent =
   | 'onBeforeDamage'
   /** Owner killed a unit (last hit). Recipient 'target' = victim. */
   | 'onKill'
-  /** Owner took damage. Recipient 'target' = attacker. */
+  /**
+   * Owner took damage. Recipient 'target' = attacker ('damaged by an enemy hero' = condition targetKinds ['hero']).
+   * No attacker left (sourceless dot): target conditions fail and default-recipient effects are skipped; use to: 'caster'.
+   */
   | 'onDamaged'
   /** Periodic; use intervalMs. */
   | 'onTick'
@@ -261,6 +264,11 @@ export interface PassiveHook {
   intervalMs?: number;
   /** Internal cooldown ms. */
   cooldownMs?: number;
+  /**
+   * Hooks of the same owner with the same group share one internal cooldown: when one fires,
+   * every hook of the group waits its own `cooldownMs` (e.g. an onDamaged and an onTick trigger of one passive).
+   */
+  cooldownGroup?: string;
   /** onBeforeDamage: which damage counts. Default 'any'. */
   source?: 'basic' | 'skill' | 'any';
   /** onUnitDeathNearby. */

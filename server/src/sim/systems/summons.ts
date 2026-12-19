@@ -10,7 +10,7 @@ import { pushOutOfObstacles } from '../obstacles';
 import { dealDamage } from '../skills/effects';
 import { BASIC_PROJECTILE_RADIUS, BASIC_PROJECTILE_SPEED, SUMMON_FOLLOW_DISTANCE, SUMMON_LEASH } from '../tuning';
 import type { SimSummon, SimUnit, SkillCtx } from '../types';
-import { canAttack, canMove, isTargetableBy, newUnitFields } from '../units';
+import { canAttack, canChase, canMove, isTargetableBy, newUnitFields, tauntSourceOf } from '../units';
 import type { World } from '../World';
 
 export function spawnSummons(world: World, caster: SimUnit | undefined, recipient: SimUnit, e: Extract<EffectDef, { type: 'summon' }>, ctx: SkillCtx): void {
@@ -78,8 +78,8 @@ function nearestEnemy(world: World, s: SimSummon, owner: SimUnit): SimUnit | und
   return best;
 }
 
-function walkToward(world: World, s: SimSummon, x: number, y: number, stopAt: number): void {
-  if (!canMove(s)) return;
+function walkToward(world: World, s: SimSummon, x: number, y: number, stopAt: number, chase = false): void {
+  if (!(chase ? canChase(s) : canMove(s))) return;
   const dx = x - s.x;
   const dy = y - s.y;
   const d = Math.hypot(dx, dy);
@@ -106,7 +106,12 @@ export function summonSystem(world: World): void {
     }
     if (s.motion || s.def.ai === 'none') continue;
     let target = s.targetId ? world.getUnit(s.targetId) : undefined;
-    if (!target || target.team === s.team || !isTargetableBy(s.team, target) || Math.hypot(target.x - owner.x, target.y - owner.y) > SUMMON_LEASH) {
+    const taunter = tauntSourceOf(world, s);
+    if (taunter && taunter.team !== s.team && isTargetableBy(s.team, taunter)) {
+      if (s.targetId !== taunter.id) s.windupEndsAt = 0;
+      target = taunter;
+      s.targetId = taunter.id;
+    } else if (!target || target.team === s.team || !isTargetableBy(s.team, target) || Math.hypot(target.x - owner.x, target.y - owner.y) > SUMMON_LEASH) {
       target = owner.dead ? undefined : nearestEnemy(world, s, owner);
       s.targetId = target?.id ?? '';
       s.windupEndsAt = 0;
@@ -118,7 +123,7 @@ export function summonSystem(world: World): void {
     const edge = Math.hypot(target.x - s.x, target.y - s.y) - s.radius - target.radius;
     if (edge > s.stats.attackRange) {
       s.windupEndsAt = 0;
-      walkToward(world, s, target.x, target.y, s.radius + target.radius + s.stats.attackRange - 1);
+      walkToward(world, s, target.x, target.y, s.radius + target.radius + s.stats.attackRange - 1, true);
       continue;
     }
     s.facing = Math.atan2(target.y - s.y, target.x - s.x);

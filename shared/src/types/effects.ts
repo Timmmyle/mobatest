@@ -88,6 +88,17 @@ export interface Condition {
   casterStationaryMs?: number;
   /** Caster has not dealt or taken hero damage for at least this many ms. */
   casterOutOfCombatMs?: number;
+  /**
+   * Caster has not taken damage from ANY source (heroes, minions, towers, monsters, dots) for at
+   * least this many ms. Use it for "regen out of combat" items (casterOutOfCombatMs ignores minions/towers).
+   */
+  casterNotDamagedMs?: number;
+  /**
+   * OR group: at least one of these conditions must hold (each one is an AND of its own fields).
+   * Combined with the other fields of this condition by AND.
+   * Example (Gorrum passive): `{ anyOf: [{ targetKinds: ['hero'] }, { casterHpBelowPct: 0.4 }] }` on onDamaged.
+   */
+  anyOf?: readonly Condition[];
 }
 
 /**
@@ -143,8 +154,11 @@ export interface StatusEffect extends EffectBase {
   power?: Scalar;
   /** knockback/pull distance in px. For pull, omitted = pull all the way to the origin. */
   distance?: Scalar;
-  /** Origin for knockback/pull direction: the caster or the center of the shape that hit. Default 'caster'. */
-  origin?: 'caster' | 'center';
+  /**
+   * Origin for knockback/pull direction: the caster, the center of the shape that hit, or 'aim' =
+   * along the skill direction (ctx.dir) whatever the relative position (dash push). Default 'caster'.
+   */
+  origin?: 'caster' | 'center' | 'aim';
   /** Visual hint for the client ('freeze', 'knockup'...). No gameplay meaning. */
   fx?: string;
 }

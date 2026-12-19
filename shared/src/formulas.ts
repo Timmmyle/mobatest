@@ -31,7 +31,7 @@ export function statsAtLevel(base: Stats, growth: StatGrowth, level: number): St
   const n = clampLevel(level) - 1;
   const out = { ...base };
   for (const key of Object.keys(growth) as (keyof Stats)[]) {
-    out[key] = base[key] + (growth[key] ?? 0) * n;
+    out[key] = (base[key] ?? 0) + (growth[key] ?? 0) * n;
   }
   return out;
 }
@@ -138,7 +138,7 @@ function addStats(base: Stats, add?: Partial<Stats>): Stats {
   const out = { ...base };
   if (!add) return out;
   for (const key of Object.keys(add) as (keyof Stats)[]) {
-    out[key] = base[key] + (add[key] ?? 0);
+    out[key] = (base[key] ?? 0) + (add[key] ?? 0);
   }
   return out;
 }

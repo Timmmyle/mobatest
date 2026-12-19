@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { HEROES, type HeroDef, type JoinOptions, type Team } from '@rift/shared';
 import { audio } from '../audio';
 import { WORLD_COLOR, TEAM_COLOR, css } from '../render/colors';
+import { heroColor } from '../render/heroInfo';
 import { cooldownAt } from '../ui/skillText';
 import { Backdrop } from '../ui/backdrop';
 import { loadProfile, saveProfile, type TeamPref } from '../ui/profile';
@@ -167,7 +168,7 @@ export class HeroSelectScene extends Phaser.Scene {
     bg.on('pointerover', () => { if (!sel) bg.setFillStyle(PAL.panelHi); });
     bg.on('pointerout', () => { if (!sel) bg.setFillStyle(PAL.panel); });
     const cy = y + Math.round(h * 0.34);
-    const color = WORLD_COLOR[hero.world];
+    const color = playable ? heroColor({ defId: hero.id }) : WORLD_COLOR[hero.world];
     const disc = this.add.circle(x + w / 2, cy, 22, color).setStrokeStyle(3, 0x000000);
     const initial = label(this, x + w / 2, cy, hero.name.charAt(0).toUpperCase(), 22, '#0b0f1a');
     initial.setStroke('#ffffff', 2);
@@ -187,34 +188,48 @@ export class HeroSelectScene extends Phaser.Scene {
     const entry = rosterByClass().flatMap((g) => g.heroes).find((r) => r.id === this.selected);
     if (!entry) return;
     const def: HeroDef | undefined = HEROES[entry.id];
-    const small = hMax < 520;
+    // Try the largest font that fits the panel (10 cards worth of long skill texts must not overflow at 1024x768).
+    const sizes = def ? [13, 12, 11, 10, 9] : [13];
+    for (const fs of sizes) {
+      const tmp = this.add.container(0, 0);
+      const bottom = this.detailBody(tmp, entry, def, x, y0, w, fs);
+      if (bottom - y0 <= hMax || fs === sizes[sizes.length - 1]) {
+        root.add(tmp);
+        return;
+      }
+      tmp.destroy();
+    }
+  }
+
+  /** Fills the detail text into `into` and returns the bottom y. */
+  private detailBody(into: Phaser.GameObjects.Container, entry: RosterEntry, def: HeroDef | undefined, x: number, y0: number, w: number, fs: number): number {
     let y = y0;
     const add = (text: string, size: number, color: string, bold = false, gapAfter = 6): void => {
       const t = this.add
         .text(x, y, text, { fontFamily: FONT, fontSize: `${size}px`, color, fontStyle: bold ? 'bold' : 'normal', wordWrap: { width: w }, stroke: '#000000', strokeThickness: 2, lineSpacing: 2 })
         .setOrigin(0, 0);
-      root.add(t);
+      into.add(t);
       y += t.height + gapAfter;
     };
-    const worldColor = css(WORLD_COLOR[entry.world]);
-    add(entry.name, 26, worldColor, true, 0);
+    add(entry.name, 26, css(WORLD_COLOR[entry.world]), true, 0);
     add(entry.title, 15, PAL.text);
     add(`Thế giới: ${WORLD_LABEL[entry.world]}   Hệ: ${CLASS_LABEL[entry.heroClass]}${def ? `   ${DIFFICULTY_LABEL[def.difficulty]}` : ''}`, 13, PAL.dim);
     if (!def) {
       add('Sắp ra mắt', 20, '#fbbf24', true, 8);
       add(`Đặc tính hệ: ${CLASS_TRAIT_TEXT[entry.heroClass]}`, 13, '#a7f3d0');
-      add('Tướng này chưa có dữ liệu chiêu thức. Hiện có thể chơi Aldric, Pyra và Elara.', 13, PAL.dim);
-      return;
+      add(`Tướng này chưa có dữ liệu chiêu thức. Hiện chơi được: ${Object.values(HEROES).map((d) => d.name).join(', ')}.`, 13, PAL.dim);
+      return y;
     }
-    const fs = small ? 12 : 13;
-    add(`Chỉ số gốc (cấp 1): ${heroStatLines(def).join('  ·  ')}`, fs, '#fde68a', false, 8);
-    add(`Đặc tính hệ: ${CLASS_TRAIT_TEXT[def.heroClass]}`, fs, '#a7f3d0', false, 8);
+    const gap = fs >= 12 ? 8 : 5;
+    add(`Chỉ số gốc (cấp 1): ${heroStatLines(def).join('  ·  ')}`, fs, '#fde68a', false, gap);
+    add(`Đặc tính hệ: ${CLASS_TRAIT_TEXT[def.heroClass]}`, fs, '#a7f3d0', false, gap);
     add(`Nội tại - ${def.passive.name}`, fs + 1, '#fcd34d', true, 1);
-    add(def.passive.description, fs, PAL.text, false, 8);
+    add(def.passive.description, fs, PAL.text, false, gap);
     def.skills.forEach((s, i) => {
       add(`${i + 1} - ${s.name}  (hồi ${Math.round(cooldownAt(s, 1) / 100) / 10}s)`, fs + 1, '#93c5fd', true, 1);
-      add(s.description, fs, PAL.text, false, small ? 5 : 8);
+      add(s.description, fs, PAL.text, false, gap);
     });
+    return y;
   }
 
   override update(_t: number, dt: number): void {

@@ -50,7 +50,8 @@ describe('progression – XP and levels', () => {
     a.hp = a.stats.maxHp - 100;
     grantXp(w, a, XP_TABLE[1]!);
     run(1);
-    expect(a.stats.maxHp - a.hp).toBeCloseTo(100, 6);
+    // one tick of Stats.hpRegen (HP/s) at the new level
+    expect(a.stats.maxHp - a.hp).toBeCloseTo(100 - ((a.stats.hpRegen ?? 0) * 50) / 1000, 6);
   });
 
   it('hero kill: killer gets 150 + 40 × level gap XP and 300 gold', () => {

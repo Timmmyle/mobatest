@@ -69,13 +69,91 @@ export function lockTexture(scene: Phaser.Scene, r: number): string {
   return key;
 }
 
+
+/**
+ * Small pixel-art emblem painted on the upper body of a hero (placeholder identity beyond color + letter).
+ * Chunky 2px "pixels" via fillRect; area is the clipped body rect (x, y, w, h). Unknown ids paint nothing.
+ */
+function drawEmblem(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, w: number, h: number): void {
+  const px = (c: string, ox: number, oy: number, pw = 2, ph = 2): void => {
+    ctx.fillStyle = c;
+    ctx.fillRect(Math.round(x + ox), Math.round(y + oy), pw, ph);
+  };
+  const cx = w / 2;
+  switch (id) {
+    case 'thietnguu': {
+      // Monk: gold prayer beads across the chest line and saffron shoulder sashes.
+      for (let i = 0; i < 5; i++) px('#fcd34d', cx - 10 + i * 5, 4 + (i % 2 === 0 ? 1 : 0));
+      px('#7c2d12', 0, h * 0.3, 4, h * 0.3);
+      px('#7c2d12', w - 4, h * 0.3, 4, h * 0.3);
+      px('#fde68a', 1, h * 0.3, 2, 2);
+      px('#fde68a', w - 3, h * 0.3, 2, 2);
+      break;
+    }
+    case 'ragna': {
+      // Tribal hunter: three feathers on a headband and war paint stripes.
+      px('#92400e', cx - 8, 6, 16, 2);
+      px('#f8fafc', cx + 4, 0, 2, 7);
+      px('#ef4444', cx + 6, 1, 2, 6);
+      px('#fde047', cx + 8, 3, 2, 4);
+      px('#052e16', 3, h * 0.62, 6, 2);
+      px('#052e16', w - 9, h * 0.62, 6, 2);
+      break;
+    }
+    case 'vesk': {
+      // Wraith: dark pointed hood with a pale rim and claw marks.
+      ctx.fillStyle = '#1b0a2a';
+      ctx.beginPath();
+      ctx.moveTo(x + cx, y - 1);
+      ctx.lineTo(x + w + 1, y + h * 0.34);
+      ctx.lineTo(x - 1, y + h * 0.34);
+      ctx.closePath();
+      ctx.fill();
+      px('#c4b5fd', cx - 1, 1, 2, 2);
+      px('#c4b5fd', 2, h * 0.58, 2, 6);
+      px('#c4b5fd', 6, h * 0.58, 2, 6);
+      px('#c4b5fd', w - 8, h * 0.58, 2, 6);
+      break;
+    }
+    case 'nguyetco': {
+      // Ice mage: crystal diamond above the chest and frost speckles.
+      ctx.fillStyle = '#a5f3fc';
+      ctx.beginPath();
+      ctx.moveTo(x + cx, y + 1);
+      ctx.lineTo(x + cx + 6, y + 8);
+      ctx.lineTo(x + cx, y + 15);
+      ctx.lineTo(x + cx - 6, y + 8);
+      ctx.closePath();
+      ctx.fill();
+      px('#ffffff', cx - 1, 4, 2, 5);
+      px('#e0f2fe', 3, h * 0.55, 2, 2);
+      px('#e0f2fe', w - 5, h * 0.5, 2, 2);
+      px('#e0f2fe', cx + 6, h * 0.62, 2, 2);
+      break;
+    }
+    case 'rex': {
+      // Mercenary: dark cap with a brim, cyan goggle lens, ammo belt.
+      px('#1f2937', 0, 0, w, 6);
+      px('#111827', 0, 6, w, 2);
+      px('#22d3ee', cx - 9, 9, 6, 4);
+      px('#22d3ee', cx + 3, 9, 6, 4);
+      px('#ffffff', cx - 8, 10, 2, 1);
+      px('#ffffff', cx + 4, 10, 2, 1);
+      for (let i = 0; i < 5; i++) px('#fbbf24', 2 + i * ((w - 6) / 5), h * 0.66 - 2, 2, 3);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 export interface BodyTex { key: string; w: number; h: number }
 
 /** Standing rounded body (feet at bottom-center). `mode`: normal with letter, 'flash' red, 'lock' red outline. */
 export function bodyTexture(
-  scene: Phaser.Scene, w: number, h: number, fill: number, team: number, letter: string, mode: 'normal' | 'flash' | 'lock',
+  scene: Phaser.Scene, w: number, h: number, fill: number, team: number, letter: string, mode: 'normal' | 'flash' | 'lock', emblem = '',
 ): BodyTex {
-  const key = `body-${mode}-${Math.round(w)}-${Math.round(h)}-${fill}-${team}-${letter}`;
+  const key = `body-${mode}-${Math.round(w)}-${Math.round(h)}-${fill}-${team}-${letter}${emblem ? '-' + emblem : ''}`;
   const W = w + PAD * 2;
   const H = h + PAD * 2;
   const ctx = canvasTex(scene, key, W, H);
@@ -105,6 +183,7 @@ export function bodyTexture(
       ctx.fillRect(x + 3, y + 3, w - 6, 4);
       ctx.fillStyle = css(team);
       ctx.fillRect(x, y + h * 0.66, w, 3);
+      if (emblem) drawEmblem(ctx, emblem, x, y, w, h);
       ctx.restore();
       ctx.strokeStyle = 'rgba(0,0,0,0.85)';
       ctx.lineWidth = 2;

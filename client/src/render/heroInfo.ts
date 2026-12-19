@@ -23,6 +23,11 @@ export function worldOf(e: { defId: string }): WorldId | undefined {
 const HERO_COLOR: Record<string, number> = {
   gorrum: 0x7c6f64, // stone grey-brown
   kage: 0x2e1f47, // near-black purple
+  thietnguu: 0xd35400, // saffron monk robe (east)
+  ragna: 0x3d9a55, // hunter green (wild)
+  vesk: 0x5b2a86, // deep abyss violet
+  nguyetco: 0xe8a9a0, // pale rose-ice (east)
+  // rex keeps the machine cyan
 };
 
 /** Placeholder body color of a hero: HeroDef.world, hash fallback when no def exists. */

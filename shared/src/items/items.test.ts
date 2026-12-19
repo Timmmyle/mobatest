@@ -5,8 +5,8 @@ import { ITEM_CLASSES, ITEMS } from './index';
 const items = Object.values(ITEMS);
 
 describe('items', () => {
-  it('has 12 items with matching ids', () => {
-    expect(items).toHaveLength(12);
+  it('has 16 items with matching ids', () => {
+    expect(items).toHaveLength(16);
     for (const [k, it_] of Object.entries(ITEMS)) expect(it_.id).toBe(k);
   });
   it('prices are within 300-3000', () => {

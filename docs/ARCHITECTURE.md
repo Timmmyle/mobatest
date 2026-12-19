@@ -148,12 +148,14 @@ Sát thương trong một tick được **gom rồi áp ở bước 10**, nên t
 
 **Đã cài (M5: cửa hàng, về nhà, Sứ giả, bảng điểm)** – thêm vào thứ tự trên: 1 `input` xử lý thêm lệnh `buy`/`sell` (cả khi chết) và `recall` (lệnh `attack` hủy về nhà) → 3 `stats` cộng chỉ số đồ + `statMods`/aura của nội tại đồ, kẹp `cdr ≤ MAX_CDR` → 4 `ai` lính chạy cả **Sứ giả** (hết hạn thì biến mất) → 5 `skills` cast thành công hủy về nhà → 10 `damage` hút máu (lifesteal) đánh thường → 11 death: hỗ trợ (sát thương **hoặc khống chế** trong 10s) + vàng hỗ trợ, CS khi kết liễu lính/quái, hạ Boss → sinh Sứ giả → 12 `economy`: vàng thụ động → **về nhà** (`systems/recall.ts`: hủy hoặc hoàn tất) → hồi sinh → suối. Chi tiết: §6.13.
 
+**Đã cài (đợt tướng mới, §6.14)** – thứ tự không đổi; thêm: 4 `ai` lính/quái/summon bị `taunt` đánh nguồn khiêu khích (được đi tới nó) → 12 `economy`: sau suối là **hồi máu** `Stats.hpRegen` (tướng + summon còn sống).
+
 Luật đánh thường (T2.1): tầm tính mép–mép; windup = `HeroDef.basicAttack.windupMs` hoặc 30% chu kỳ (tối đa 60%); WASD trong windup hủy đòn (hoàn bộ đếm); mục tiêu ra xa quá tầm + 100px trong windup cũng hủy; tướng không có HeroDef đánh xa khi tầm ≥ 300; đạn đánh thường đuổi mục tiêu 1200px/s, bỏ qua tường, mục tiêu chết thì đạn tan. Bộ đếm giữ thời điểm bắt đầu lẻ (không làm tròn theo tick) nên tốc đánh dài hạn đúng bằng `attackSpeed`.
 
 ## 5. Hợp đồng dữ liệu (`shared/src`)
 
 - `types/common.ts`: `Team`, `WorldId`, `HeroClass`, `SkillSlot`, `Vec2`, `DamageType`, `UnitKind`, `Difficulty`, `Scalar`.
-- `types/stats.ts`: `Stats` (maxHp, ad, ap, armor, mr, attackSpeed, attackRange, moveSpeed, cdr, lifesteal), `StatGrowth`, `StatBlock`, `StatMod`.
+- `types/stats.ts`: `Stats` (maxHp, ad, ap, armor, mr, attackSpeed, attackRange, moveSpeed, cdr, lifesteal, `hpRegen?` – §6.14), `StatGrowth`, `StatBlock`, `StatMod`.
 - `types/effects.ts`: `StatusType`, `CC_STATUSES`, `ValueDef`, `Recipient`, `Condition`, `TargetFilter`, `EffectDef` (union).
 - `types/skills.ts`: `SkillAction` (union khối), `PassiveHook`, `HookEvent`, `PassiveDef`, `SkillDef`, `IndicatorDef`.
 - `types/hero.ts`: `HeroDef`, `BasicAttackDef`, `SummonDef`. `types/item.ts`: `ItemDef`. `types/jungle.ts`: `JungleCampDef`, `MonsterDef`, `CampReward`. `types/map.ts`: `MapDef`, `TileChar`, `BaseDef`, `LaneDef`, `TowerPlacement`, `CampPlacement`.
@@ -235,7 +237,7 @@ Mọi hiệu ứng có `to?: Recipient` (`'target'` mặc định, `'caster'`, `
 | `onEnterBush` | vào bụi | chủ hook |
 | `onUnitDeathNearby` | unit khớp `unitFilter` chết trong `radius` | unit chết |
 
-Tham số chung: `condition`, `everyNth` (bộ đếm riêng mỗi chủ), `cooldownMs` (nội tại có hồi), `effects[]`.
+Tham số chung: `condition`, `everyNth` (bộ đếm riêng mỗi chủ), `cooldownMs` (nội tại có hồi), `cooldownGroup` (chung hồi nội tại, §6.14), `effects[]`. `Condition` có thêm `casterNotDamagedMs`, `anyOf` (§6.14).
 
 ### 6.6 Quy tắc engine cần giữ
 - Hồi chiêu bắt đầu khi cast **thành công** (sau khi chọn được mục tiêu), tính `cooldownAfterCdr()`.
@@ -407,15 +409,15 @@ Nội tại Rex (mỗi 5 phát → phát sau bắn chùm): `{ on:'onBasicAttack'
 ### 6.9 Bảng tra nhanh: mọi chiêu khác ghép từ khối nào
 | Tướng | Nội tại | 1 | 2 | 3 |
 |---|---|---|---|---|
-| Gorrum | onTick + condition casterStationaryMs 2000 → shield key | projectile → stun 750 | self: shield + buff moveSpeed pct −0.3 | circle caster r300 → stun 1250 |
+| Gorrum | (bản cũ) onTick + condition casterStationaryMs 2000 → shield key; (bản mới) onDamaged + anyOf [targetKinds hero, casterHpBelowPct] + cooldownMs → shield to caster (§6.14) | projectile → stun 750 | self: shield + buff moveSpeed pct −0.3 | circle caster r300 → stun 1250 |
 | Atlas-7 | onBasicHit everyNth 4 → stun 500 | projectile → status pull (origin caster) | zone rect acrossAim, followCaster, offset, blocksProjectiles 'enemy', 3s | dash aim 700, onHitAlongPath → airborne 1000 |
-| Thiết Ngưu | auras r500 ally armor +10 | self shield + circle caster r250 → taunt 1000 | dash aim 350, onHitAlongPath → knockback | circle caster r400 → silence 1500 |
+| Thiết Ngưu | auras r500 ally armor +10 | self shield + circle caster r250 → taunt 1000 | dash aim 350, onHitAlongPath → knockback origin aim | circle caster r400 → silence 1500 |
 | Kharzul | statMods attackSpeed pct 0.6 scaleBy missingHpPct | cone: damage + heal to caster lastDamagePct 0.4 | circle caster r350, onCaster heal perHit | self: status undying 3000 |
 | Kage | onBeforeDamage condition fromBehind, damageMult 1.2 | projectile 700 | self: stealth 2000 + buff moveSpeed 0.15 | blink behindTarget (unit 600) + target damage multiplierIf targetHpBelowPct 0.3 ×2 |
 | Vesk | onTick 1000 condition casterInBush → heal casterMaxHpPct 0.01 | cone ngắn | (ví dụ trên) | (ví dụ trên) |
 | Ion | (ví dụ trên) | line 600 (xuyên) | zone trap (ví dụ trên) | (ví dụ trên) |
 | Pyra | onSkillHit → dot targetMaxHpPct 0.02/1000ms 3s | projectile 800 explode r120 | zone rect acrossAim length 400, 4s | delay 1000 telegraph r250 + circle point r250 |
-| Nguyệt Cơ | onSkillHit → mark maxStacks 3 atMaxStacks stun 1000 fx freeze | projectile → slow 0.25 | delay 1000 telegraph r200 + circle point r200 → stun fx freeze | zone r450 4s: onTick damage + whileInside slow 0.4 |
+| Nguyệt Cơ | mark maxStacks 3 atMaxStacks stun 1000 fx freeze đặt trong onHit/onEnter từng chiêu (§6.14) | projectile → slow 0.25 | delay 1000 telegraph r200 + circle point r200 → stun fx freeze | zone r450 4s: onTick damage + whileInside slow 0.4 |
 | Mor'Ghul | onUnitDeathNearby r500 enemy minion → heal caster casterMaxHpPct 0.02 | target: damage + heal to caster lastDamagePct 0.5 | self summon 2 | (ví dụ trên) |
 | Elara | statMods moveSpeed pct 0.15 condition casterInJungle | circle point r220 | dash awayFromAim 350 + self buff moveSpeed 0.25 2000 | projectile 2500 (kinds hero) → root 1500 |
 | Rex | (ví dụ trên) | cone 450 | projectile explode r180 → knockback origin center | (ví dụ trên) |
@@ -503,6 +505,82 @@ Không chiêu nào cần `custom`. Nếu content thấy thiếu khối → ghi v
 - Trụ và lính coi Sứ giả như lính (unit không phải tướng). Hết `durationMs` (`HERALD_DURATION_MS`) → biến mất (không event `death`). Bị hạ: không vàng/XP/CS (TBD).
 
 **Bảng điểm**: `HeroState` có `kills`, `deaths`, `assists`, `cs` (mới), `items`, `level`, `gold`. **Hỗ trợ** = tướng địch (summon → chủ) đã gây sát thương **hoặc khống chế** (status trong `CC_STATUSES`, gồm cả slow theo GD §4) lên nạn nhân trong `ASSIST_WINDOW_MS` = 10s trước khi chết, trừ người kết liễu (TBD). Hỗ trợ nhận `ASSIST_GOLD_SHARE` = 50% `HERO_KILL_GOLD` chia đều (làm tròn), không XP (TBD). **CS** = lính địch do tướng kết liễu (lính bị trụ/lính kết liễu không tính) + quái rừng/boss do tướng kết liễu (summon → chủ). **Vàng**: gửi vàng của mọi tướng cho mọi client (đơn giản; LoL cũng hiện vàng đội địch qua đồ) – có thể giấu sau.
+
+### 6.14 Hợp đồng bổ sung cho đợt tướng mới (hồi máu, Gorrum mới, Thiết Ngưu, Ragna, Vesk, Nguyệt Cơ, Rex)
+
+Chỉ **thêm** field (không đổi nghĩa field cũ). Mẫu khai báo đầy đủ, đã chạy qua test: `server/src/sim/fixtures/nextHeroes.ts` (số liệu là ví dụ – content tự cân bằng). Test: `server/src/sim/heroMechanics.test.ts`, `server/src/sim/systems/regen.test.ts`, `server/src/sim/bots/heroBotMechanics.test.ts`.
+
+**Mới trong hợp đồng**
+
+| Chỗ | Field | Nghĩa |
+|---|---|---|
+| `Stats` | `hpRegen?: number` | Máu hồi mỗi giây khi còn sống, không vượt máu tối đa. Tùy chọn: lính/quái/trụ không có → không hồi. Tướng: `CLASS_BASE_STATS[hệ].base.hpRegen` + `growth.hpRegen` × (cấp − 1) (GD §4). Đồ (`ItemDef.stats.hpRegen`, cộng phẳng), buff/`statMods`/aura (`stat: 'hpRegen'`, flat hoặc pct) cộng như mọi chỉ số |
+| `Condition` | `casterNotDamagedMs?: number` | Chủ hook không nhận sát thương từ **bất kỳ** nguồn nào (tướng, lính, trụ, quái, dot) trong N ms. Khác `casterOutOfCombatMs` (chỉ tính giao tranh liên quan tướng) |
+| `Condition` | `anyOf?: Condition[]` | Nhóm HOẶC: ít nhất một điều kiện con đúng; AND với các field khác của cùng condition |
+| `PassiveHook` | `cooldownGroup?: string` | Các hook cùng chủ, cùng nhóm dùng chung hồi nội tại: một hook kích → mọi hook trong nhóm chờ `cooldownMs` của chính nó |
+| `StatusEffect.origin` | thêm `'aim'` | Đẩy lùi/kéo theo hướng chiêu (`ctx.dir`) bất kể vị trí tương đối – dùng cho lướt húc |
+
+**Hành vi engine mới / làm rõ**
+- **Hồi máu** chạy ở bước 12 `economy` (sau suối): tướng và summon còn sống, `hp += hpRegen × 0.05` mỗi tick, kẹp `maxHp`, **không** gửi event `heal` (thanh máu tự hiện). Hồi sinh → đầy máu như cũ.
+- **`onDamaged`**: `'target'` = kẻ gây sát thương (summon là chính summon, trụ là trụ). Không có nguồn còn tồn tại (dot của caster đã rời trận…) → điều kiện về target (`targetKinds`…) **sai**, hiệu ứng mặc định `to: 'target'` bị bỏ (trước đây rơi về chính chủ hook). "Bị **tướng** địch đánh" = `condition: { targetKinds: ['hero'] }`. Hiệu ứng lên bản thân phải ghi `to: 'caster'`.
+- **Khiêu khích** (`taunt`) nay áp cho cả **lính, quái, summon**: mục tiêu ép = nguồn khiêu khích (còn sống, đánh được), được đi tới nó dù `taunt` chặn di chuyển tự do; quái bị khiêu khích kéo cả bãi vào giao tranh với nguồn. Tướng: như cũ (§6.10).
+- **Bot**: kênh `aim: 'live'` (Rex 3) → bot đứng yên, con trỏ bám tướng địch gần nhất trong `BOT_CHANNEL_AIM_RANGE` = 900px (không có thì mục tiêu đánh thường). Bot đang rút lui mà kênh hủy được bằng di chuyển thì bỏ kênh chạy về. Bị khiêu khích: lệnh của bot vẫn gửi nhưng sim ép khóa; hết khiêu khích bot chơi tiếp.
+
+**Ví dụ khai báo ngắn**
+
+Hồi máu theo hệ đã có sẵn; đồ hồi máu:
+```ts
+// +8 máu/giây
+{ id: 'nhan_su_song', name: 'Nhẫn Sự Sống', description: '+8 hồi máu/giây', cost: 400, stats: { hpRegen: 8 } }
+// Ra khỏi giao tranh 5s → hồi 2% máu tối đa mỗi giây
+passive: { id: 'giap_reu_p', name: 'Rêu phục hồi', description: '…',
+  hooks: [{ on: 'onTick', intervalMs: 1000, condition: { casterNotDamagedMs: 5000 },
+    effects: [{ type: 'heal', amount: { casterMaxHpPct: 0.02 } }] }] }
+// % máu tối đa/giây luôn bật (không cần stat riêng): onTick + heal casterMaxHpPct (không condition)
+```
+
+Gorrum mới – nội tại kích khi bị tướng địch đánh **hoặc** khi máu < 40%, hồi nội tại 8s:
+```ts
+passive: { id: 'gorrum_p', name: 'Da đá', description: '…',
+  hooks: [{ on: 'onDamaged', cooldownMs: 8000,
+    condition: { anyOf: [{ targetKinds: ['hero'] }, { casterHpBelowPct: 0.4 }] },
+    effects: [{ type: 'shield', to: 'caster', key: 'gorrum_p', durationMs: 3000, amount: { casterMaxHpPct: 0.1 } }] }] }
+```
+Giữ thêm nhánh "đứng yên" mà không cộng dồn: thêm hook `onTick` + `casterStationaryMs` và đặt **cùng** `cooldownGroup: 'gorrum_p'` cho cả hai hook. Chiêu tự thân gây hiệu ứng lên địch quanh mình: `targeting: 'self'` + `{ kind: 'circle', at: 'caster', radius, filter: { team: 'enemy' }, onHit }` (bot dùng khi tướng địch trong bán kính).
+
+Thiết Ngưu:
+```ts
+passive: { …, auras: [{ radius: 500, filter: { team: 'ally' }, mods: [{ stat: 'armor', mode: 'flat', value: 10 }] }] }
+// 1: khiên + khiêu khích r250
+actions: [{ kind: 'self', effects: [{ type: 'shield', amount: { base: [80, 120, 160, 200] }, durationMs: 3000 }] },
+          { kind: 'circle', radius: 250, at: 'caster', filter: { team: 'enemy' }, onHit: [{ type: 'status', status: 'taunt', durationMs: 1000 }] }]
+// 2: húc 350px, đẩy theo hướng húc
+actions: [{ kind: 'dash', to: 'aim', distance: 350, speed: 1400, filter: { team: 'enemy' },
+  onHitAlongPath: [{ type: 'damage', damageType: 'physical', amount: { base: 60, adRatio: 0.6 } },
+                   { type: 'status', status: 'knockback', distance: 200, origin: 'aim', durationMs: 0 }] }]
+// 3: câm lặng r400
+actions: [{ kind: 'circle', radius: 400, at: 'caster', filter: { team: 'enemy' }, onHit: [{ type: 'status', status: 'silence', durationMs: 1500 }] }]
+```
+(`aura.filter: { team: 'ally' }` không gồm bản thân; muốn gồm thì `includeSelf: true`.)
+
+Ragna: như §6.8 (nội tại `mark exclusive` + `damagePerMarkStack`; ult `projectile` + `onEnd: [{ kind: 'dash', to: 'point' }]` – trúng địch thì lao tới chỗ địch, trượt thì tới điểm giáo dừng: hết tầm hoặc chạm tường).
+
+Vesk: như §6.8 (`onTick` + `casterInBush`; `SkillDef.hooks` `onKill` + `cooldown reset`; zone `whileInside` `nearsight` + buff tốc chạy). `nearsight` chỉ giảm bán kính nhìn của **chính** tướng bị dính (bước 14 vision); đồng đội của nó vẫn nhìn bình thường.
+
+Nguyệt Cơ – **khuyến nghị** đặt dấu băng thẳng vào `onHit`/`onEnter` của từng chiêu (mỗi lần trúng chiêu = 1 tầng, đúng nghĩa "làm chậm cộng dồn"), thay vì hook `onSkillHit` (zone `onTick` cũng là sát thương chiêu → mỗi nhịp bão tuyết sẽ cộng 1 tầng):
+```ts
+const FROST = { type: 'mark', markId: 'frost', durationMs: 4000, maxStacks: 3,
+  atMaxStacks: { consume: true, effects: [{ type: 'status', status: 'stun', durationMs: 1000, fx: 'freeze' }] } } as const;
+// 1: onHit: [damage, { type: 'status', status: 'slow', power: 0.25, durationMs: 1500 }, FROST]
+// 2: [{ kind: 'delay', ms: 1000, telegraph: { radius: 200, at: 'point' } }, { kind: 'circle', radius: 200, at: 'point', filter: { team: 'enemy' }, onHit: [stun 1000 fx freeze] }]
+// 3: zone r450 4s: groups: [{ filter: { team: 'enemy' }, onEnter: [FROST], onTick: [damage], whileInside: [{ type: 'status', status: 'slow', power: 0.4, durationMs: 0 }] }]
+```
+
+Rex: như §6.8 (`onBasicAttack everyNth: 6 replaceAttack cone`; ult `channel` `aim: 'live'`, `attackSpeedTicks: 4`, mỗi viên `adRatio: 0.6`). Lựu đạn: `projectile` + `explode: { radius: 180, …, onHit: [{ type: 'status', status: 'knockback', distance: 150, origin: 'center', durationMs: 0 }] }`.
+
+**Cơ chế đã có sẵn từ trước (chỉ thêm test)**: aura, taunt (tướng), knockback/pull, silence, circle tại caster, mark exclusive + `damagePerMarkStack`, projectile `onEnd` + dash tới điểm, blink, hook chiêu `onKill` + `cooldown reset`, `casterInBush`, zone `whileInside` (status/buff), `nearsight` trong vision, delay + telegraph, `atMaxStacks`, `everyNth` + `replaceAttack`, channel `attackSpeedTicks` + `aim: 'live'`. **Không cần `custom`** cho 5 tướng này.
+
+**Còn thiếu / để sau**: client chưa hiện `hpRegen` (không có trong `HeroView`; ô chỉ số đồ ở `client/src/ui/shopLogic.ts` cần thêm nhãn "Hồi máu" để hiện `stats.hpRegen` của đồ); hồi nội tại (`cooldownMs` của hook) chưa đồng bộ cho client; bot chưa xét sương mù/`nearsight` khi chọn mục tiêu (vẫn theo tầm, như trụ/lính).
 
 ## 7. Protocol (`shared/src/protocol.ts`)
 
