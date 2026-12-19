@@ -12,8 +12,8 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,client -c blue,green \"npm run dev -w @rift/server\" \"npm run dev -w @rift/client\"",
-    "typecheck": "tsc --noEmit -p tsconfig.json && npm run typecheck --workspaces --if-present",
+    "dev": "concurrently -k -n server,client -c blue,green \"cd server && tsx watch src/index.ts\" \"cd client && vite\"",
+    "typecheck": "tsc --noEmit --checkers 2 -p tsconfig.json && npm run typecheck --workspaces --if-present",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

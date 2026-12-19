@@ -9,9 +9,21 @@
  *   Bots pick a devClass, walk their team's lane waypoints toward the enemy, then send `attack {targetId}`
  *   (re-sent every 200 ms like a held mouse button) at the nearest enemy hero within 900 px.
  *   Extra checks: >= 1 damage, death and respawn event; hp within [0, maxHp]; kills/deaths scoreboard consistent.
+ *
+ * Skills mode (T3 / G3): npm run sim -- --mode skills --bots 6 --seconds 60
+ *   Like fight mode, but every bot plays a random HeroDef (aldric | pyra | elara; the first 3 bots get one each),
+ *   uses devSetLevel 8, spends skill points (ult first), and casts skills 3/1/2 at the nearest enemy hero in range.
+ *   Extra checks: skill damage events (source 'skill') and castFx events (slot 1-3) observed, every bot learned skills,
+ *   no unexpected castFailed reason ('dead'/'busy'/'cooldown' are tolerated), death observed, hp in [0, maxHp].
+ *
+ * Server-bot mode (T5.1 / T6.1): npm run sim -- --mode bots --bots 6 --seconds 600 [--seed N]
+ *   No network: an in-process sim World on RIFT_MAP with N server-side hero bots (alternating teams) plus
+ *   lane minions, towers and jungle. Prints per-minute progress, tick timings and a final summary
+ *   (kills, towers destroyed, winner). Fails on exceptions, heroes off walkable ground or HP out of range.
  */
 import { Client, type Room } from '@colyseus/sdk';
-import { C2S, RIFT_MAP, ROOM_MATCH, S2C, isWalkableAt, type HeroClass, type InputMsg } from '@rift/shared';
+import { C2S, HEROES, RIFT_MAP, ROOM_MATCH, S2C, TICK_MS, isWalkableAt, type HeroClass, type HeroDef, type InputMsg } from '@rift/shared';
+import { World } from '../../server/src/sim';
 import { createGameServer } from '../../server/src/app';
 
 function arg(name: string, def: string): string {
@@ -36,7 +48,9 @@ const SECONDS = Number(arg('seconds', '60'));
 const SEED = Number(arg('seed', '1234'));
 const URL = arg('url', '');
 const MODE = arg('mode', 'random');
-const FIGHT = MODE === 'fight';
+const SKILLS = MODE === 'skills';
+const FIGHT = MODE === 'fight' || SKILLS;
+const HERO_IDS = ['aldric', 'pyra', 'elara'];
 const CLASS_CYCLE = arg('classes', 'fighter,marksman,tank,mage,assassin,fighter').split(',') as HeroClass[];
 const classOf = (i: number): HeroClass => CLASS_CYCLE[i % CLASS_CYCLE.length]!;
 
@@ -70,6 +84,11 @@ interface SeenHero {
   team: string;
   kills: number;
   deaths: number;
+  level: number;
+  skillPoints: number;
+  ranks: number[];
+  cds: number[];
+  heroId: string;
 }
 
 function heroList(room: Room): SeenHero[] {
@@ -78,8 +97,19 @@ function heroList(room: Room): SeenHero[] {
   const heroes = (room.state as any)?.heroes;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   heroes?.forEach((h: any, id: string) =>
-    out.push({ id, x: h.x, y: h.y, hp: h.hp, maxHp: h.maxHp, dead: h.dead, team: h.team, kills: h.kills, deaths: h.deaths }),
+    out.push({
+        id, x: h.x, y: h.y, hp: h.hp, maxHp: h.maxHp, dead: h.dead, team: h.team, kills: h.kills, deaths: h.deaths,
+        level: h.level ?? 1, skillPoints: h.skillPoints ?? 0, ranks: Array.from(h.skillRanks ?? []), cds: Array.from(h.cooldownEnds ?? []),
+        heroId: h.heroId ?? '',
+      }),
   );
+  return out;
+}
+
+/** First 3 bots get one hero each (shuffled), the rest random: every sample hero is exercised, order is seeded. */
+function bots0Picks(r: () => number): string[] {
+  const out = [...HERO_IDS].sort(() => r() - 0.5);
+  for (let i = 3; i < 64; i++) out.push(HERO_IDS[Math.floor(r() * HERO_IDS.length)]!);
   return out;
 }
 
@@ -95,7 +125,9 @@ async function main(): Promise<void> {
     url = `ws://127.0.0.1:${port}`;
   }
   console.log(`[sim] ${N} bots, ${SECONDS}s, seed ${SEED}, mode ${MODE}, server ${url}`);
-  const ev = { damage: 0, death: 0, respawn: 0 };
+  const ev = { damage: 0, death: 0, respawn: 0, skillDamage: 0, castFx: 0 };
+  const castFails: Record<string, number> = {};
+  const casts: Record<string, number> = {};
 
   const bots: BotStats[] = [];
   const client = new Client(url);
@@ -103,7 +135,12 @@ async function main(): Promise<void> {
     name: `bot${i}`, room, seq: 0, left: false, maxSeen: 0, samples: 0, travelled: 0, team: 'blue', lane: Math.floor(i / 2) % 2, // bots alternate teams, so i/2 pairs a blue with a red bot per lane
      wp: 0, wasDead: false,
   });
-  const opts = (i: number) => ({ name: `bot${i}`, ...(FIGHT ? { devClass: classOf(i) } : {}) });
+  const pickRand = rng(SEED + 17);
+  const heroPick = bots0Picks(pickRand);
+  const opts = (i: number) => ({
+    name: `bot${i}`,
+    ...(SKILLS ? { heroId: heroPick[i]! } : FIGHT ? { devClass: classOf(i) } : {}),
+  });
   // Join sequentially so everyone lands in the same room (maxClients 6).
   const first = await client.joinOrCreate(ROOM_MATCH, opts(0));
   bots.push(mk(0, first));
@@ -123,7 +160,17 @@ async function main(): Promise<void> {
     });
     // Events are broadcast to every client: count them once (bot0), swallow the rest to avoid "no handler" noise.
     const count = b === bots[0];
-    b.room.onMessage(S2C.damage, () => void (count && ev.damage++));
+    b.room.onMessage(S2C.damage, (d: { source?: string }) => {
+      if (!count) return;
+      ev.damage++;
+      if (d?.source === 'skill') ev.skillDamage++;
+    });
+    b.room.onMessage(S2C.castFx, (d: { slot?: number }) => {
+      if (count && (d?.slot ?? 0) > 0) ev.castFx++;
+    });
+    b.room.onMessage(S2C.castFailed, (d: { reason?: string }) => {
+      castFails[d?.reason ?? '?'] = (castFails[d?.reason ?? '?'] ?? 0) + 1;
+    });
     b.room.onMessage(S2C.death, () => void (count && ev.death++));
     b.room.onMessage(S2C.respawn, () => void (count && ev.respawn++));
     b.room.onMessage('*', () => {});
@@ -137,6 +184,29 @@ async function main(): Promise<void> {
   const total = SECONDS * 20;
   let hpErrors = 0;
   const lanePoints = (b: BotStats) => RIFT_MAP.lanes[b.lane % RIFT_MAP.lanes.length]!.waypoints[b.team];
+
+  /** Skills mode: level up, spend points (ult first), cast ready skills at the foe in range. */
+  function skillsTick(b: BotStats, me: SeenHero, foe: SeenHero | undefined, tick: number): void {
+    if (me.level < 8 && tick % 10 === 1) b.room.send(C2S.devSetLevel, { level: 8 });
+    if (me.skillPoints > 0 && tick % 2 === 0) {
+      const order = [3, 1, 2];
+      const slot = order.find((s) => (me.ranks[s - 1] ?? 0) < (s === 3 ? 2 : 4));
+      if (slot) b.room.send(C2S.levelSkill, { slot });
+    }
+    if (!foe) return;
+    const def = HEROES[me.heroId];
+    if (!def) return;
+    const now = (b.room.state as { timeMs?: number }).timeMs ?? 0;
+    const d = Math.hypot(foe.x - me.x, foe.y - me.y);
+    for (const slot of [3, 1, 2] as const) {
+      const sk = def.skills[slot - 1]!;
+      if ((me.ranks[slot - 1] ?? 0) <= 0 || (me.cds[slot - 1] ?? 0) > now) continue;
+      if (d > Math.min(sk.castRange, 900) * 0.9) continue;
+      b.room.send(C2S.cast, { slot, point: { x: foe.x, y: foe.y }, targetId: foe.id });
+      casts[def.id + slot] = (casts[def.id + slot] ?? 0) + 1;
+      break; // one cast per tick
+    }
+  }
 
   /** One tick of fight behaviour: observe + validate, attack nearest enemy within 900 px, else walk the lane. */
   function fightTick(b: BotStats, tick: number): void {
@@ -180,6 +250,7 @@ async function main(): Promise<void> {
         foe = h;
       }
     }
+    if (SKILLS) skillsTick(b, me, foe, tick);
     if (foe) {
       if (tick % 4 === 0) b.room.send(C2S.attack, { targetId: foe.id }); // like a held mouse button (~200 ms)
       b.room.send(C2S.input, { ...idle, aim: { x: foe.x, y: foe.y } });
@@ -261,6 +332,20 @@ async function main(): Promise<void> {
     if (deaths !== ev.death) fail(`fight: scoreboard deaths ${deaths} != death events ${ev.death}`);
   }
 
+  if (SKILLS) {
+    const hs = heroList(bots[0]!.room);
+    console.log(`[sim] skills: heroes=${bots.map((_, i) => heroPick[i]).join(',')} skillDamage=${ev.skillDamage} castFx=${ev.castFx} casts=${JSON.stringify(casts)} castFailed=${JSON.stringify(castFails)}`);
+    if (ev.skillDamage === 0) fail("skills: no damage event with source 'skill'");
+    if (ev.castFx === 0) fail('skills: no castFx event for slots 1-3');
+    if (ev.damage === 0) fail('skills: no damage event observed');
+    if (ev.death < 1) fail('skills: no death event observed');
+    for (const h of hs) if (h.ranks.every((r) => r === 0)) fail(`skills: hero ${h.id} never learned a skill`);
+    for (const h of hs) if (h.ranks[2] === 0 && h.level >= 4) fail(`skills: hero ${h.id} (lv ${h.level}) has no ult rank`);
+    for (const reason of Object.keys(castFails)) {
+      if (!['cooldown', 'noTarget', 'busy', 'dead', 'stunned', 'silenced', 'rooted'].includes(reason)) fail(`skills: unexpected castFailed reason ${reason}`);
+    }
+  }
+
   finished = true;
   for (const b of bots) {
     console.log(`[sim] ${b.name}: samples=${b.samples} travelled=${b.travelled.toFixed(0)}px maxSeen=${b.maxSeen}`);
@@ -276,7 +361,59 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-main().catch((err) => {
+/** --mode bots: headless in-process match driven by server-side bots (no network). */
+function runServerBots(): void {
+  const w = new World({ map: RIFT_MAP, seed: SEED, heroDefs: HEROES as Readonly<Record<string, HeroDef>> });
+  const ids = Object.keys(HEROES).sort();
+  for (let i = 0; i < Math.min(N, 6); i++) {
+    const team = i % 2 === 0 ? 'blue' : 'red';
+    const h = w.addHero({ id: `bot_${i}`, team, heroId: ids[Math.floor(i / 2) % ids.length]!, name: `Bot ${i}` });
+    w.addBot(h.id);
+  }
+  const towers: string[] = [];
+  let kills = 0;
+  let sum = 0;
+  let max = 0;
+  const ticks = Math.round((SECONDS * 1000) / TICK_MS);
+  for (let t = 0; t < ticks && w.phase === 'playing'; t++) {
+    w.step();
+    sum += w.lastStepMs;
+    max = Math.max(max, w.lastStepMs);
+    for (const e of w.drainEvents()) {
+      if (e.type === 'announce' && e.data.kind === 'towerDestroyed') towers.push(`${(w.timeMs / 60000).toFixed(1)}m ${e.data.targetId}`);
+      if (e.type === 'death' && e.data.unitKind === 'hero') kills++;
+    }
+    for (const h of w.heroes.values()) {
+      if (!isWalkableAt(RIFT_MAP, h.x, h.y)) fail(`${h.id} off walkable ground at ${h.x.toFixed(0)},${h.y.toFixed(0)}`);
+      if (h.hp < 0 || h.hp > h.stats.maxHp + 1e-6) fail(`${h.id} hp ${h.hp} out of [0, ${h.stats.maxHp}]`);
+    }
+    if ((t + 1) % 1200 === 0) {
+      let minions = 0;
+      for (const n of w.npcs.values()) if (n.kind === 'minion') minions++;
+      const hs = [...w.heroes.values()].map((h) => `${h.id}(${h.team[0]} L${h.level} ${h.kills}/${h.deaths} ${w.bots.get(h.id)?.mode ?? ''})`).join(' ');
+      console.log(`[sim] ${(w.timeMs / 60000).toFixed(0)}m minions=${minions} ${hs}`);
+    }
+  }
+  console.log(`[sim] ticks=${w.tick} avg=${(sum / Math.max(1, w.tick)).toFixed(3)}ms max=${max.toFixed(2)}ms hero deaths=${kills} waves=${w.waveCount}`);
+  console.log(`[sim] towers destroyed (${towers.length}): ${towers.join(', ') || 'none'}`);
+  console.log(`[sim] phase=${w.phase} winner=${w.winner || '-'}`);
+  for (const b of w.bots.values()) console.log(`[sim] ${b.heroId} lane=${b.lane} ${JSON.stringify(b.stats)}`);
+  if (failures.length) {
+    console.error(`[sim] FAILED (${failures.length} problems):\n - ${failures.join('\n - ')}`);
+    process.exit(1);
+  }
+  console.log('[sim] OK');
+  process.exit(0);
+}
+
+if (MODE === 'bots') {
+  try {
+    runServerBots();
+  } catch (err) {
+    console.error('[sim] crashed:', err);
+    process.exit(1);
+  }
+} else main().catch((err) => {
   console.error('[sim] crashed:', err);
   process.exit(1);
 });

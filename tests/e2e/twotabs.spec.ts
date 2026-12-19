@@ -21,8 +21,8 @@ test('two tabs share a room; holding D in tab A moves A\'s hero and tab B sees i
   const bot = new Client('ws://localhost:2567');
   let obs: Room | undefined;
   try {
-    await a.goto('/');
-    await b.goto('/');
+    await a.goto('/?menu=0');
+    await b.goto('/?menu=0');
     await expect(a.getByTestId('net-status')).toContainText('Connected to room', { timeout: 15_000 });
     await expect(b.getByTestId('net-status')).toContainText('Connected to room', { timeout: 15_000 });
     const roomA = (await a.getByTestId('net-status').textContent())!.match(/room (\S+)/)![1];

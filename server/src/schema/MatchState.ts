@@ -16,17 +16,26 @@ export const StatusState = schema(
 );
 export type StatusState = SchemaType<typeof StatusState>;
 
-/** Every unit that is not a hero: minion, monster, tower, nexus, summon, herald. */
-export const UnitState = schema(
-  {
+/**
+ * View tag of hero position fields (x, y, facing). Each client's StateView holds this tag on a hero
+ * only while the client may see that hero: an enemy in stealth (and, from M5, in the fog) is
+ * removed, so its position is never sent to the other team. Non-hero units are not tagged yet.
+ */
+export const HERO_POS_TAG = 1;
+
+/** Fields of every unit. `posTag` tags x / y / facing with a view tag (heroes). */
+function unitFields(posTag?: number) {
+  const pos = <B extends { view(tag?: number): B }>(b: B): B => (posTag === undefined ? b : b.view(posTag));
+  return {
     id: t.string().default(''),
     kind: t.string().default(''), // UnitKind
     defId: t.string().default(''), // hero id / minion type / monster id / tower tier
     team: t.string().default(''), // Team | 'neutral'
-    x: t.number().default(0),
-    y: t.number().default(0),
+    /** Position / facing: tagged for heroes (HERO_POS_TAG), see unitFields(). */
+    x: pos(t.number().default(0)),
+    y: pos(t.number().default(0)),
     /** Facing angle in radians. */
-    facing: t.number().default(0),
+    facing: pos(t.number().default(0)),
     hp: t.number().default(0),
     maxHp: t.number().default(0),
     shield: t.number().default(0),
@@ -36,14 +45,26 @@ export const UnitState = schema(
     radius: t.number().default(0),
     /** Match time (ms) of the latest basic-attack windup start (T2.1, attack animation); 0 = never. */
     attackingAt: t.number().default(0),
-  },
-  'UnitState',
-);
+    /** Takes no damage right now: protected structure, monster walking home (M4). */
+    invulnerable: t.boolean().default(false),
+    /** Current attack target of a tower / monster ('' = none) (M4). Heroes use attackTargetId. */
+    targetId: t.string().default(''),
+    /** Timed jungle buffs (M4): type = buff id ('red' | 'blue'), endsAt = match ms. */
+    buffs: t.array(StatusState),
+  };
+}
+
+/** Every unit that is not a hero: minion, monster, tower, nexus, summon, herald. */
+export const UnitState = schema(unitFields(), 'UnitState');
 export type UnitState = SchemaType<typeof UnitState>;
 
-/** Hero = unit + player data. */
-export const HeroState = UnitState.extend(
+/**
+ * Hero = unit fields (position tagged HERO_POS_TAG) + player data.
+ * Not UnitState.extend(): inherited fields cannot be re-tagged. Same field names/order on the wire.
+ */
+export const HeroState = schema(
   {
+    ...unitFields(HERO_POS_TAG),
     sessionId: t.string().default(''),
     name: t.string().default(''),
     level: t.uint8().default(1),
@@ -69,6 +90,14 @@ export const HeroState = UnitState.extend(
     moveSpeed: t.number().default(0),
     /** Locked basic-attack target id ('' = none) (T2.1). */
     attackTargetId: t.string().default(''),
+    /** HeroDef id ('' for dev heroes without HeroDef) (T3.1). */
+    heroId: t.string().default(''),
+    /** Match time when the current cast time ends (0 = not casting) (T3.1). */
+    castingUntil: t.number().default(0),
+    /** Slot being cast (0 = none) (T3.1). */
+    castingSlot: t.uint8().default(0),
+    /** Match time when the current channel ends (0 = not channeling) (T3.1). */
+    channelUntil: t.number().default(0),
   },
   'HeroState',
 );
@@ -89,6 +118,12 @@ export const ZoneState = schema(
     width: t.number().default(0),
     angle: t.number().default(0),
     endsAt: t.number().default(0),
+    /** Visual hint (ZoneAction.fx) (T3.1). */
+    fx: t.string().default(''),
+    /** ZoneAction.hiddenFromEnemies: enemy clients must not draw it (server-side filtering comes with fog, M5) (T3.1). */
+    hidden: t.boolean().default(false),
+    /** Trap still waiting for its trigger (T3.1). */
+    armed: t.boolean().default(false),
   },
   'ZoneState',
 );
@@ -105,6 +140,8 @@ export const ProjectileState = schema(
     angle: t.number().default(0),
     radius: t.number().default(0),
     fx: t.string().default(''),
+    /** Skill id for skill projectiles ('' = basic attack) (T3.1). fx is the skill id too. */
+    skillId: t.string().default(''),
   },
   'ProjectileState',
 );

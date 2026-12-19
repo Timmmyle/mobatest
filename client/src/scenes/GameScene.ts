@@ -2,13 +2,22 @@ import Phaser from 'phaser';
 import type { MapDef } from '@rift/shared';
 import type { EntityView, GameNet } from '../net';
 import { drawMap, type MapView } from '../render/mapRenderer';
-import { drawStructures } from '../render/structures';
-import { EntityLayer, bodyBox, isStatic } from '../render/entityRenderer';
+import { StructureLayer } from '../render/structureRenderer';
+import { WorldFx } from '../render/worldFx';
+import { EntityLayer, bodyBox } from '../render/entityRenderer';
 import { ProjectileLayer } from '../render/projectileRenderer';
 import { DamageNumbers } from '../render/floatText';
 import { attackTargetOf, frame } from '../render/frameState';
+import { visibleLock } from '../render/fxLogic';
 import { InputController } from '../input/InputController';
+import { SkillInput } from '../input/SkillInput';
+import { uiState } from '../input/castSettings';
+import { IndicatorLayer } from '../render/indicator';
+import { SkillFxLayer } from '../render/skillFx';
+import { lastHitDamage } from '../render/heroInfo';
 import { installTestHook } from '../dev/testHook';
+import { audio } from '../audio';
+import { GameAudio } from '../audio/gameAudio';
 
 const EDGE_PX = 24;
 const EDGE_SPEED = 900; // px/s
@@ -23,9 +32,15 @@ export class GameScene extends Phaser.Scene {
   private map!: MapDef;
   private view!: MapView;
   private layer!: EntityLayer;
+  private structures!: StructureLayer;
+  private worldFx!: WorldFx;
   private projectiles!: ProjectileLayer;
   private numbers!: DamageNumbers;
   private input2!: InputController;
+  private skillInput!: SkillInput;
+  private indicator!: IndicatorLayer;
+  private skillFx!: SkillFxLayer;
+  private gameAudio!: GameAudio;
   /** False until the camera has snapped onto the local hero (first frame, re-lock). */
   private wasLocked = false;
   private latestEnemies: EntityView[] = [];
@@ -40,7 +55,8 @@ export class GameScene extends Phaser.Scene {
     const worldW = this.map.cols * this.map.tileSize;
     const worldH = this.map.rows * this.map.tileSize;
     this.view = drawMap(this, this.map);
-    drawStructures(this, this.map, this.view);
+    this.structures = new StructureLayer(this, this.view);
+    this.worldFx = new WorldFx(this);
     this.layer = new EntityLayer(this, this.view);
     this.projectiles = new ProjectileLayer(this);
     this.numbers = new DamageNumbers(this);
@@ -62,16 +78,39 @@ export class GameScene extends Phaser.Scene {
       (x, y) => this.pickEnemy(x, y),
       () => !(frame.snap?.local?.dead ?? false),
     );
-    installTestHook(this.net);
+    // Esc opens the pause menu, unless it is only cancelling a skill aim. Registered (capture) BEFORE SkillInput
+    // so it still sees the aim state SkillInput is about to clear.
+    const onEsc = (ev: KeyboardEvent): void => {
+      if (ev.code === 'Escape' && !ev.repeat && this.skillInput.aiming === null) this.game.events.emit('toggle-pause');
+    };
+    window.addEventListener('keydown', onEsc, true);
+    this.skillInput = new SkillInput(this, this.net, this.input2, () => !(frame.snap?.local?.dead ?? false));
+    this.input2.blockAttack = () => this.skillInput.aiming !== null || uiState.overUi || uiState.modal;
+    this.indicator = new IndicatorLayer(this);
+    this.skillFx = new SkillFxLayer(this, this.net);
+    installTestHook(this.net, this.cameras.main);
+    this.gameAudio = new GameAudio(this.net);
+    audio.playMusic('battle');
 
     const offs = [
       this.net.on('damage', (ev) => {
         this.numbers.spawn(ev);
         this.layer.flash(ev.targetId);
       }),
+      this.net.on('death', (ev) => {
+        if (ev.unitKind === 'minion') this.layer.onMinionDeath(ev.unitId);
+      }),
+      this.net.on('gold', (ev) => this.worldFx.onGold(ev)),
+      this.net.on('levelUp', (ev) => this.worldFx.onLevelUp(ev)),
     ];
     this.scene.launch('Hud');
     this.events.once('shutdown', () => {
+      this.skillFx.destroy();
+      this.gameAudio.destroy();
+      window.removeEventListener('keydown', onEsc, true);
+      audio.playMusic(null);
+      uiState.overUi = false;
+      uiState.modal = false;
       for (const off of offs) off();
       this.scene.stop('Hud');
     });
@@ -93,9 +132,16 @@ export class GameScene extends Phaser.Scene {
     frame.snap = snap;
     const all: EntityView[] = [...snap.heroes, ...snap.units];
     const myTeam = snap.local?.team ?? this.net.team;
-    this.latestEnemies = all.filter((e) => !e.dead && !isStatic(e) && e.team !== myTeam && e.id !== snap.local?.id);
-    this.layer.sync(all, snap.timeMs, attackTargetOf(snap.local));
+    this.latestEnemies = all.filter((e) => !e.dead && e.team !== myTeam && e.id !== snap.local?.id);
+    this.layer.sync(all, snap.timeMs, visibleLock(attackTargetOf(snap.local), new Set(all.map((x) => x.id))), { myTeam: myTeam ?? null, localId: snap.local?.id ?? '', lastHitDmg: lastHitDamage(snap.local) });
+    this.structures.sync(snap.units, snap.timeMs, myTeam ?? null, snap.local);
     this.projectiles.sync(snap);
+    this.worldFx.update(snap);
+    this.skillFx.sync(snap);
+    {
+      const c = this.cameras.main;
+      this.gameAudio.sync(snap, c.scrollX + c.width / 2, c.scrollY + c.height / 2);
+    }
     this.numbers.update();
 
     const cam = this.cameras.main;
@@ -129,5 +175,7 @@ export class GameScene extends Phaser.Scene {
     cam.scrollX = Math.round(cam.scrollX);
     cam.scrollY = Math.round(cam.scrollY);
     this.input2.update();
+    const hover = this.input2.hoverId ? (this.latestEnemies.find((e) => e.id === this.input2.hoverId) ?? null) : null;
+    this.indicator.update(snap, this.skillInput.aiming, this.input2.aim, hover);
   }
 }

@@ -1,19 +1,36 @@
 import Phaser from 'phaser';
 import type { EntityView, HeroView } from '../net';
-import { attackingAtOf } from './frameState';
-import { heroWorld, teamColor, WORLD_COLOR, NEUTRAL_COLOR } from './colors';
-import { PAD, bodyTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
+import { attackingAtOf, castingUntilOf, channelUntilOf } from './frameState';
+import { teamColor, NEUTRAL_COLOR, css } from './colors';
+import { defOf, heroColor } from './heroInfo';
+import { monsterLook } from './monsterInfo';
+import { structureBox } from './structureRenderer';
+import { PAD, bodyTexture, minionTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
 import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
 import type { MapView } from './mapRenderer';
+import { diffVisible, hasStoneSkin } from './fxLogic';
+import { smokePuff } from './smoke';
 
 const LUNGE_MS = 220;
 const FLASH_MS = 160;
+const MINION_LUNGE_MS = 160;
+const GHOST_MS = 320;
+const LAST_HIT_COLOR = 0xfde047;
+const STEALTH_ALPHA = 0.4;
+
+/** Per-frame context the sprites need from the local player. */
+export interface SyncCtx {
+  myTeam: string | null;
+  localId: string;
+  /** Rough local basic-attack damage for the last-hit hint (0 = no hint). Display only. */
+  lastHitDmg?: number;
+}
 
 function isHero(e: EntityView): e is HeroView {
   return e.kind === 'hero';
 }
 
-/** Towers and nexus are drawn statically from map data (structures.ts) until M5. */
+/** Towers and nexus are drawn by StructureLayer, not by EntityLayer. */
 export function isStatic(e: EntityView): boolean {
   return e.kind === 'tower' || e.kind === 'nexus';
 }
@@ -36,9 +53,45 @@ export interface BodyBox { x0: number; y0: number; x1: number; y1: number; heigh
 
 /** Click/occlusion area of a standing body in world px (feet at e.x, e.y). */
 export function bodyBox(e: EntityView): BodyBox {
+  if (e.kind === 'tower' || e.kind === 'nexus') {
+    const b = structureBox(e);
+    return { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, height: b.y1 - b.y0 };
+  }
   const r = radiusOf(e);
   const h = r * 2;
   return { x0: e.x - r * 0.95, x1: e.x + r * 0.95, y0: e.y - h, y1: e.y + r * 0.35, height: h };
+}
+
+/** Tiny placeholder icons (about 14px) centered on (cx, cy). */
+function drawStatusIcon(g: Phaser.GameObjects.Graphics, type: string, cx: number, cy: number, now: number): void {
+  g.fillStyle(0x000000, 0.55).fillCircle(cx, cy, 9);
+  switch (type) {
+    case 'stun': {
+      // Three stars orbiting.
+      for (let i = 0; i < 3; i++) {
+        const a = now / 220 + (i * Math.PI * 2) / 3;
+        g.fillStyle(0xfde047, 1).fillCircle(cx + Math.cos(a) * 6, cy + Math.sin(a) * 2.5, 2.2);
+      }
+      break;
+    }
+    case 'root':
+      g.lineStyle(2, 0xa16207, 1);
+      g.strokeEllipse(cx - 3.5, cy, 8, 5);
+      g.strokeEllipse(cx + 3.5, cy, 8, 5);
+      break;
+    case 'slow':
+      g.fillStyle(0x92400e, 1).fillCircle(cx - 1, cy - 1, 4.5);
+      g.lineStyle(2, 0x86efac, 1).lineBetween(cx - 6, cy + 4, cx + 6, cy + 4);
+      g.fillStyle(0x86efac, 1).fillCircle(cx + 6, cy + 2, 2);
+      break;
+    case 'silence':
+      g.lineStyle(2, 0xef4444, 1).strokeCircle(cx, cy, 6);
+      g.lineBetween(cx - 4, cy + 4, cx + 4, cy - 4);
+      break;
+    case 'taunt':
+      g.fillStyle(0xef4444, 1).fillRect(cx - 1.5, cy - 6, 3, 8).fillRect(cx - 1.5, cy + 4, 3, 3);
+      break;
+  }
 }
 
 function paintBody(g: Phaser.GameObjects.Graphics, w: number, h: number, fill: number, alpha: number, outline: boolean): void {
@@ -50,6 +103,8 @@ function paintBody(g: Phaser.GameObjects.Graphics, w: number, h: number, fill: n
     g.strokeRoundedRect(-w / 2, -h, w, h, rad);
   }
 }
+
+interface GhostInfo { bodyKey: string; bodyOrigY: number; x: number; y: number }
 
 /** Sprite parts are baked canvas textures (see bake.ts) so 100 entities cost images, not per-frame path drawing. */
 class EntitySprite {
@@ -64,6 +119,12 @@ class EntitySprite {
   private readonly barFill: Phaser.GameObjects.Image;
   private readonly barShield: Phaser.GameObjects.Image;
   private silhouette: Phaser.GameObjects.Graphics | null = null;
+  private statusG: Phaser.GameObjects.Graphics | null = null;
+  private statusDrawn = false;
+  private readonly castBg: Phaser.GameObjects.Image | null = null;
+  private readonly castFill: Phaser.GameObjects.Image | null = null;
+  private castUntil = 0;
+  private castTotal = 1;
   private readonly r: number;
   private readonly w: number;
   private readonly h: number;
@@ -74,6 +135,15 @@ class EntitySprite {
   private fall = 0;
   private flashAt = -1e9;
   private lockShown = false;
+  private lastInvuln: boolean | undefined = undefined;
+  private readonly barColor: number;
+  private readonly isMinion: boolean;
+  private readonly barH: number;
+  private lastHit = false;
+  readonly bodyKey: string;
+  readonly bodyOrigY: number;
+  x = 0;
+  y = 0;
   seen = true;
 
   constructor(private readonly scene: Phaser.Scene, e: EntityView) {
@@ -82,40 +152,70 @@ class EntitySprite {
     const w = (this.w = r * 1.8);
     const h = (this.h = r * 2);
     const team = teamColor(e.team);
-    this.barW = Math.max(30, w * 1.25);
+    const minion = (this.isMinion = e.kind === 'minion');
+    this.barW = minion ? 22 : Math.max(30, w * 1.25);
+    this.barH = minion ? 4 : 5;
+    this.barColor = team;
+    this.x = e.x;
+    this.y = e.y;
 
     // Ground layer: shadow + team ring (flat ellipse, 0.5 aspect) and the lock mark.
     this.ring = scene.add.image(e.x, e.y, ringTexture(scene, r, team).key).setDepth(DEPTH_GROUND + 0.2);
     this.lockMark = scene.add.image(e.x, e.y, lockTexture(scene, r)).setDepth(DEPTH_GROUND + 0.3).setVisible(false);
 
     // Standing body.
-    const fill = hero ? WORLD_COLOR[heroWorld(e.defId)] : e.team === 'neutral' ? NEUTRAL_COLOR : team;
-    const ch = (hero ? e.defId : e.kind).charAt(0).toUpperCase();
+    const mon = e.kind === 'monster' || e.kind === 'boss' ? monsterLook(e.defId, e.kind) : null;
+    const fill = hero ? heroColor(e) : mon ? mon.fill : e.team === 'neutral' ? NEUTRAL_COLOR : team;
+    const ch = mon ? mon.letter : (hero ? (defOf(e)?.name ?? (e as HeroView).name ?? e.defId) : e.kind).charAt(0).toUpperCase();
+    // Monsters get an accent stripe instead of a team stripe.
+    const stripe = mon ? mon.accent : team;
     const anchorY = (t: { h: number }) => (t.h - PAD) / t.h;
-    const bt = bodyTexture(scene, w, h, fill, team, ch, 'normal');
+    const bt = minion
+      ? minionTexture(scene, w, h, fill, team, e.defId === 'ranged' ? 'ranged' : 'melee')
+      : bodyTexture(scene, w, h, fill, stripe, ch, 'normal');
+    this.bodyKey = bt.key;
+    this.bodyOrigY = anchorY(bt);
     const bodyI = scene.add.image(0, 0, bt.key).setOrigin(0.5, anchorY(bt));
-    const ft = bodyTexture(scene, w, h, fill, team, ch, 'flash');
+    const ft = bodyTexture(scene, w, h, fill, stripe, ch, 'flash');
     this.flashI = scene.add.image(0, 0, ft.key).setOrigin(0.5, anchorY(ft)).setAlpha(0);
-    const lt = bodyTexture(scene, w, h, fill, team, ch, 'lock');
+    const lt = bodyTexture(scene, w, h, fill, stripe, ch, 'lock');
     this.lockBox = scene.add.image(0, 0, lt.key).setOrigin(0.5, anchorY(lt)).setVisible(false);
     this.face = scene.add.image(0, -h * 0.72, faceTexture(scene));
     this.body = scene.add.container(e.x, e.y, [bodyI, this.flashI, this.face, this.lockBox]);
 
     // Overlay: hp bar and name follow the body height.
     const white = whiteKey(scene);
-    const by = -h - 10;
+    const by = minion ? -h - 7 : -h - 10;
     this.barBg = scene.add.image(-this.barW / 2 - 1, by - 1, white).setOrigin(0, 0).setTint(0x000000).setAlpha(0.75);
-    this.barBg.setDisplaySize(this.barW + 2, 7);
+    this.barBg.setDisplaySize(this.barW + 2, this.barH + 2);
     this.barFill = scene.add.image(-this.barW / 2, by, white).setOrigin(0, 0).setTint(team);
     this.barShield = scene.add.image(-this.barW / 2, by - 3, white).setOrigin(0, 0).setTint(0xe5e7eb).setVisible(false);
     const items: Phaser.GameObjects.GameObject[] = [this.barBg, this.barFill, this.barShield];
-    if (hero) {
+    if (mon && mon.cls !== 'normal') {
       items.push(
         scene.add
-          .text(0, -h - 20, (e as HeroView).name, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 })
+          .text(0, -h - 20, mon.name, {
+            fontFamily: 'monospace', fontSize: mon.cls === 'boss' ? '14px' : '11px', color: css(mon.accent), stroke: '#000000', strokeThickness: 3,
+          })
           .setOrigin(0.5),
       );
     }
+    if (hero) {
+      items.push(
+        scene.add
+          .text(0, -h - 20, `${(e as HeroView).isBot ? '[BOT] ' : ''}${(e as HeroView).name}`, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 })
+          .setOrigin(0.5),
+      );
+    }
+    if (hero) {
+      // Cast / channel bar just above the body, under the hp bar.
+      this.castBg = scene.add.image(-this.barW / 2 - 1, -h - 5, white).setOrigin(0, 0).setTint(0x000000).setAlpha(0.7).setVisible(false);
+      this.castBg.setDisplaySize(this.barW + 2, 5);
+      this.castFill = scene.add.image(-this.barW / 2, -h - 4, white).setOrigin(0, 0).setVisible(false);
+      items.push(this.castBg, this.castFill);
+    }
+    this.statusG = scene.add.graphics();
+    items.push(this.statusG);
     this.overlay = scene.add.container(e.x, e.y, items).setDepth(DEPTH_OVERLAY);
 
     if (hero && (e as HeroView).isLocal) {
@@ -128,13 +228,25 @@ class EntitySprite {
     }
   }
 
+  get isMinionSprite(): boolean {
+    return this.isMinion;
+  }
+
+  /** Plain copy of what a death ghost needs (the sprite itself gets destroyed). */
+  ghostInfo(): GhostInfo {
+    return { bodyKey: this.bodyKey, bodyOrigY: this.bodyOrigY, x: this.x, y: this.y };
+  }
+
   flash(now: number): void {
     this.flashAt = now;
   }
 
-  update(e: EntityView, timeMs: number, now: number, locked: boolean, view: MapView): void {
+  /** True when the unit must not be drawn at all (enemy in stealth). */
+  update(e: EntityView, timeMs: number, now: number, locked: boolean, view: MapView, ctx: SyncCtx): void {
     const x = Math.round(e.x);
     const y = Math.round(e.y);
+    this.x = x;
+    this.y = y;
     const dead = e.dead;
 
     // Walk bob: advance a phase while the position changes.
@@ -151,8 +263,9 @@ class EntitySprite {
     let ox = 0;
     let oy = 0;
     const since = timeMs - attackingAtOf(e);
-    if (!dead && since >= 0 && since < LUNGE_MS) {
-      const k = Math.sin((Math.PI * since) / LUNGE_MS) * 9;
+    const lungeMs = this.isMinion ? MINION_LUNGE_MS : LUNGE_MS;
+    if (!dead && since >= 0 && since < lungeMs) {
+      const k = Math.sin((Math.PI * since) / lungeMs) * (this.isMinion ? 5 : 9);
       ox = Math.cos(e.facing) * k;
       oy = Math.sin(e.facing) * k * 0.7;
     }
@@ -162,7 +275,12 @@ class EntitySprite {
     this.body.setPosition(Math.round(x + ox), Math.round(y + oy - bob));
     this.body.setDepth(tallDepth(y));
     this.overlay.setPosition(x, y);
-    this.overlay.setVisible(!dead);
+    const stealthed = !dead && e.statuses.some((st) => st.type === 'stealth' && st.endsAt > timeMs);
+    const hideAll = stealthed && e.id !== ctx.localId && e.team !== ctx.myTeam;
+    const stealthA = stealthed ? STEALTH_ALPHA : 1;
+    this.overlay.setVisible(!dead && !hideAll);
+    this.body.setVisible(!hideAll);
+    this.ring.setVisible(!hideAll);
 
     // Death: fall sideways and fade.
     const targetFall = dead ? (Math.cos(e.facing) >= 0 ? -1 : 1) * (Math.PI / 2) : 0;
@@ -170,8 +288,8 @@ class EntitySprite {
     this.body.setRotation(this.fall);
 
     const inBush = !dead && view.inBush(e.x, e.y);
-    this.body.setAlpha(dead ? 0.35 : inBush ? 0.5 : 1);
-    this.ring.setAlpha(dead ? 0 : inBush ? 0.5 : 1);
+    this.body.setAlpha((dead ? 0.35 : inBush ? 0.5 : 1) * stealthA);
+    this.ring.setAlpha((dead ? 0 : inBush ? 0.5 : 1) * stealthA);
 
     // Face dots shift toward facing and hide when looking away (north).
     this.face.setX(Math.round(Math.cos(e.facing) * this.r * 0.4));
@@ -191,12 +309,123 @@ class EntitySprite {
       if (hidden) this.silhouette.setPosition(x, y);
     }
 
+    this.updateCastBar(e, timeMs);
+    this.updateStatuses(e, timeMs, now, dead);
+
     const frac = e.maxHp > 0 ? Phaser.Math.Clamp(e.hp / e.maxHp, 0, 1) : 0;
-    this.barFill.setDisplaySize(Math.max(0.001, Math.round(this.barW * frac)), 5);
+    if (e.invulnerable !== this.lastInvuln) {
+      this.lastInvuln = e.invulnerable;
+      this.barFill.setTint(e.invulnerable ? 0x6b7280 : this.barColor);
+    }
+    this.barFill.setDisplaySize(Math.max(0.001, Math.round(this.barW * frac)), this.barH);
+    if (this.isMinion) {
+      // Last-hit hint: bright bar frame when an enemy minion is within one basic attack of dying.
+      const dmg = ctx.lastHitDmg ?? 0;
+      const lh = !dead && e.team !== ctx.myTeam && dmg > 0 && e.hp > 0 && e.hp <= dmg;
+      if (lh !== this.lastHit) {
+        this.lastHit = lh;
+        this.barBg.setTint(lh ? LAST_HIT_COLOR : 0x000000).setAlpha(lh ? 1 : 0.75);
+      }
+    }
     this.barFill.setVisible(frac > 0);
     const sh = e.shield > 0 && e.maxHp > 0;
     this.barShield.setVisible(sh);
     if (sh) this.barShield.setDisplaySize(Math.round(this.barW * Math.min(1, e.shield / e.maxHp)), 2);
+  }
+
+  private updateCastBar(e: EntityView, timeMs: number): void {
+    if (!this.castBg || !this.castFill) return;
+    const channel = channelUntilOf(e);
+    const cast = castingUntilOf(e);
+    const until = channel > timeMs ? channel : cast > timeMs ? cast : 0;
+    if (until === 0 || e.dead) {
+      this.castBg.setVisible(false);
+      this.castFill.setVisible(false);
+      this.castUntil = 0;
+      return;
+    }
+    if (until !== this.castUntil) {
+      this.castUntil = until;
+      this.castTotal = Math.max(1, until - timeMs);
+    }
+    const isChannel = channel > timeMs;
+    const left = Phaser.Math.Clamp((until - timeMs) / this.castTotal, 0, 1);
+    const f = isChannel ? left : 1 - left;
+    this.castBg.setVisible(true);
+    this.castFill.setVisible(true).setTint(isChannel ? 0x22d3ee : 0xfacc15);
+    this.castFill.setDisplaySize(Math.max(1, Math.round(this.barW * f)), 3);
+  }
+
+  /** Status icons above the head plus a blue outline while shielded. Redrawn only while something is shown. */
+  private updateStatuses(e: EntityView, timeMs: number, now: number, dead: boolean): void {
+    const g = this.statusG;
+    if (!g) return;
+    const active: string[] = [];
+    if (!dead) {
+      for (const st of e.statuses) {
+        if (st.endsAt <= timeMs) continue;
+        const t = st.type === 'airborne' ? 'stun' : st.type;
+        if ((t === 'stun' || t === 'root' || t === 'slow' || t === 'silence' || t === 'taunt') && !active.includes(t)) active.push(t);
+      }
+    }
+    const shielded = !dead && e.shield > 0;
+    const stone = !dead && hasStoneSkin(e, timeMs);
+    const stealthGlow = !dead && e.statuses.some((st) => st.type === 'stealth' && st.endsAt > timeMs);
+    let hasRed = false;
+    let hasBlue = false;
+    if (!dead && e.buffs) {
+      for (const b of e.buffs) {
+        if (b.endsAt <= timeMs) continue;
+        if (b.id === 'red') hasRed = true;
+        else if (b.id === 'blue') hasBlue = true;
+      }
+    }
+    if (active.length === 0 && !shielded && !stone && !stealthGlow && !hasRed && !hasBlue) {
+      if (this.statusDrawn) {
+        g.clear();
+        this.statusDrawn = false;
+      }
+      return;
+    }
+    this.statusDrawn = true;
+    g.clear();
+    if (shielded) {
+      const rad = Math.min(this.w / 2, this.h / 3);
+      g.lineStyle(3, 0x60a5fa, 0.9);
+      g.strokeRoundedRect(-this.w / 2 - 3, -this.h - 3, this.w + 6, this.h + 6, rad + 2);
+    }
+    if (stone) {
+      // Rock shell: chunky grey plates around the body.
+      const w = this.w;
+      const h = this.h;
+      g.fillStyle(0x78716c, 0.45).fillRoundedRect(-w / 2 - 5, -h - 5, w + 10, h + 8, 6);
+      g.lineStyle(3, 0x44403c, 1).strokeRoundedRect(-w / 2 - 5, -h - 5, w + 10, h + 8, 6);
+      g.lineStyle(2, 0xa8a29e, 0.9);
+      g.lineBetween(-w / 2 - 5, -h * 0.65, -w / 4, -h * 0.55).lineBetween(w / 2 + 5, -h * 0.35, w / 4, -h * 0.45).lineBetween(-w / 6, -h - 5, 0, -h * 0.8);
+    }
+    if (stealthGlow) {
+      // Own / allied stealth: soft violet rim (the body itself is drawn at low alpha).
+      const rad = Math.min(this.w / 2, this.h / 3);
+      g.lineStyle(3, 0xa78bfa, 0.55 + Math.sin(now / 250) * 0.15);
+      g.strokeRoundedRect(-this.w / 2 - 2, -this.h - 2, this.w + 4, this.h + 4, rad + 1);
+    }
+    // Jungle buffs: pulsing foot aura + colored dots right of the hp bar.
+    const pulse = 0.5 + Math.sin(now / 200) * 0.2;
+    const buffs: number[] = [];
+    if (hasRed) buffs.push(0xf97316);
+    if (hasBlue) buffs.push(0x38bdf8);
+    buffs.forEach((col, i) => {
+      g.lineStyle(2, col, pulse).strokeEllipse(0, 0, this.r * (3 + i * 0.5), this.r * (1.5 + i * 0.25));
+      const dx = this.barW / 2 + 8 + i * 11;
+      g.fillStyle(col, 1).fillCircle(dx, -this.h - 7, 4);
+      g.lineStyle(1, 0x000000, 0.9).strokeCircle(dx, -this.h - 7, 4);
+    });
+    const iconY = -this.h - (isHero(e) ? 36 : this.isMinion ? 18 : 22);
+    const gap = 18;
+    active.forEach((t, i) => {
+      const cx = (i - (active.length - 1) / 2) * gap;
+      drawStatusIcon(g, t, cx, iconY, now);
+    });
   }
 
   destroy(): void {
@@ -211,29 +440,106 @@ class EntitySprite {
 /** Keeps one placeholder 3/4 sprite per entity id; creates, updates and removes them from each snapshot. */
 export class EntityLayer {
   private readonly sprites = new Map<string, EntitySprite>();
+  /** Fading copies of minions that just died (they vanish from state immediately). */
+  private readonly ghosts: { img: Phaser.GameObjects.Image; born: number; y: number }[] = [];
+  private readonly ghostFree: Phaser.GameObjects.Image[] = [];
+  private readonly deaths = new Set<string>();
+  private readonly recent = new Map<string, { info: GhostInfo; at: number }>();
+  /** Hero ids drawn last frame, to puff smoke when one disappears/appears (enemy stealth). */
+  private heroIds = new Set<string>();
+  private readonly heroPos = new Map<string, { x: number; y: number }>();
+  private readonly stealthOn = new Set<string>();
 
   constructor(private readonly scene: Phaser.Scene, private readonly view: MapView) {}
 
   /** `lockedId`: target locked by the local hero (red mark). */
-  sync(entities: Iterable<EntityView>, timeMs: number, lockedId: string): void {
+  sync(entities: Iterable<EntityView>, timeMs: number, lockedId: string, ctx: SyncCtx): void {
     const now = this.scene.time.now;
     for (const s of this.sprites.values()) s.seen = false;
+    const heroNow = new Set<string>();
     for (const e of entities) {
       if (isStatic(e)) continue;
+      if (isHero(e)) {
+        heroNow.add(e.id);
+        this.heroPos.set(e.id, { x: e.x, y: e.y });
+        const st = !e.dead && e.statuses.some((x) => x.type === 'stealth' && x.endsAt > timeMs);
+        if (st && !this.stealthOn.has(e.id)) {
+          this.stealthOn.add(e.id);
+          if (e.team === ctx.myTeam) smokePuff(this.scene, e.x, e.y);
+        } else if (!st) this.stealthOn.delete(e.id);
+      }
       let s = this.sprites.get(e.id);
       if (!s) {
         s = new EntitySprite(this.scene, e);
         this.sprites.set(e.id, s);
       }
       s.seen = true;
-      s.update(e, timeMs, now, e.id === lockedId && lockedId !== '', this.view);
+      s.update(e, timeMs, now, e.id === lockedId && lockedId !== '', this.view, ctx);
     }
     for (const [id, s] of this.sprites) {
       if (!s.seen) {
+        if (s.isMinionSprite) {
+          if (this.deaths.delete(id)) this.spawnGhost(s.ghostInfo());
+          else this.recent.set(id, { info: s.ghostInfo(), at: now });
+        }
         s.destroy();
         this.sprites.delete(id);
       }
     }
+    this.updateGhosts(now);
+    this.heroVisibility(heroNow);
+  }
+
+  /** Enemy heroes drop out of the frame while stealthed: puff smoke at the last / first seen position. */
+  private heroVisibility(heroNow: Set<string>): void {
+    if (this.heroIds.size > 0) {
+      const d = diffVisible(this.heroIds, heroNow);
+      for (const id of d.vanished) {
+        const p = this.heroPos.get(id);
+        if (p) smokePuff(this.scene, p.x, p.y);
+        this.stealthOn.delete(id);
+      }
+      for (const id of d.appeared) {
+        const p = this.heroPos.get(id);
+        if (p) smokePuff(this.scene, p.x, p.y);
+      }
+    }
+    this.heroIds = heroNow;
+  }
+
+  /** Death event of a minion: short vanish effect at its last position (event may come before or after the state drops it). */
+  onMinionDeath(id: string): void {
+    if (this.sprites.has(id)) {
+      this.deaths.add(id);
+      return;
+    }
+    const r = this.recent.get(id);
+    if (r) {
+      this.recent.delete(id);
+      this.spawnGhost(r.info);
+    }
+  }
+
+  private spawnGhost(i: GhostInfo): void {
+    const img = this.ghostFree.pop() ?? this.scene.add.image(0, 0, i.bodyKey);
+    img.setTexture(i.bodyKey).setOrigin(0.5, i.bodyOrigY).setPosition(i.x, i.y).setVisible(true).setAlpha(0.9).setScale(1).setDepth(tallDepth(i.y));
+    this.ghosts.push({ img, born: this.scene.time.now, y: i.y });
+  }
+
+  private updateGhosts(now: number): void {
+    for (let i = this.ghosts.length - 1; i >= 0; i--) {
+      const g = this.ghosts[i]!;
+      const k = (now - g.born) / GHOST_MS;
+      if (k >= 1) {
+        g.img.setVisible(false);
+        this.ghostFree.push(g.img);
+        this.ghosts.splice(i, 1);
+        continue;
+      }
+      g.img.setAlpha(0.9 * (1 - k)).setScale(1 + k * 0.5, 1 - k * 0.4).setY(Math.round(g.y - k * 8));
+    }
+    for (const [id, r] of this.recent) if (now - r.at > 1500) this.recent.delete(id);
+    if (this.deaths.size > 64) this.deaths.clear();
   }
 
   /** Red flash on a unit that was hit. */

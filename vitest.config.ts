@@ -4,6 +4,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     passWithNoTests: true,
+    // Keep the machine responsive: at most 2 test worker processes (default is one per CPU core).
+    maxWorkers: 2,
     projects: [
       {
         test: {

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit --checkers 2 -p tsconfig.json",
     "build": "vite build",
     "preview": "vite preview"
   },

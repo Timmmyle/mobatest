@@ -18,6 +18,10 @@ export const C2S = {
   buy: 'buy',
   sell: 'sell',
   selectHero: 'selectHero',
+  /** Dev only (T3.1): ignored by servers running with NODE_ENV=production. */
+  devTeleport: 'devTeleport',
+  devSetLevel: 'devSetLevel',
+  devResetCooldowns: 'devResetCooldowns',
 } as const;
 
 /**
@@ -74,6 +78,20 @@ export interface SelectHeroMsg {
   heroId: string;
 }
 
+/** Dev (T3.1): teleport the own hero to (x, y) world px (nearest free spot). */
+export interface DevTeleportMsg {
+  x: number;
+  y: number;
+}
+
+/** Dev (T3.1): set the own hero level 1..10 (stats + skill points recomputed). */
+export interface DevSetLevelMsg {
+  level: number;
+}
+
+/** Dev (T3.1): all skills of the own hero ready. */
+export type DevResetCooldownsMsg = Record<string, never>;
+
 /** Map of client message type → payload. */
 export interface ClientMessages {
   input: InputMsg;
@@ -85,6 +103,9 @@ export interface ClientMessages {
   buy: BuyMsg;
   sell: SellMsg;
   selectHero: SelectHeroMsg;
+  devTeleport: DevTeleportMsg;
+  devSetLevel: DevSetLevelMsg;
+  devResetCooldowns: DevResetCooldownsMsg;
 }
 
 /** Options sent in joinOrCreate(ROOM_MATCH, options). */
@@ -95,6 +116,14 @@ export interface JoinOptions {
   team?: Team;
   /** Dev/testing (T2.1): class stats to use while heroId has no HeroDef (default 'fighter'). */
   devClass?: HeroClass;
+  /**
+   * Server-side hero bots (T6.1). `fillBots: true` keeps the match at 3v3 (bots take every free slot);
+   * `bots: N` asks for N bots (capped by free slots). Applied when the room is created and when a client
+   * joins with it (an existing room can be asked for more bots, never fewer). Real players joining a full
+   * room replace a bot.
+   */
+  bots?: number;
+  fillBots?: boolean;
 }
 
 // ── Server → Client events ───────────────────────────────────────────────────

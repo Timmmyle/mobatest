@@ -1,14 +1,24 @@
 import Phaser from 'phaser';
 import type { DeathEvent } from '@rift/shared';
-import type { GameNet } from '../net';
+import type { GameNet, Snapshot } from '../net';
 import { frame } from '../render/frameState';
 import { css, TEAM_COLOR } from '../render/colors';
+import { SkillBar } from './SkillBar';
+import { bannerFor } from './announce';
+import { PauseMenu } from './PauseMenu';
+import { makeButton, type ButtonHandle } from './widgets';
+import { leaveToMenu } from '../scenes/flow';
+import { audioSettings } from '../audio';
 
 const FEED_MAX = 5;
 const FEED_LIFE_MS = 6000;
 const KIND_LABEL: Record<string, string> = {
   minion: 'Lính', monster: 'Quái', boss: 'Boss', herald: 'Sứ giả', tower: 'Trụ', nexus: 'Nhà chính', summon: 'Triệu hồi', hero: 'Tướng',
 };
+
+function snapshotPhase(): string | undefined {
+  return frame.snap?.phase;
+}
 
 interface FeedLine { text: Phaser.GameObjects.Text; born: number }
 
@@ -19,7 +29,20 @@ export class HudScene extends Phaser.Scene {
   private grey!: Phaser.GameObjects.Rectangle;
   private deadTitle!: Phaser.GameObjects.Text;
   private deadCount!: Phaser.GameObjects.Text;
+  private bar!: SkillBar;
   private readonly feed: FeedLine[] = [];
+  private banner!: Phaser.GameObjects.Text;
+  private bannerQueue: { text: string; color: string }[] = [];
+  private bannerAt = -1e9;
+  private levelText!: Phaser.GameObjects.Text;
+  private levelAt = -1e9;
+  private endShade!: Phaser.GameObjects.Rectangle;
+  private endTitle!: Phaser.GameObjects.Text;
+  private endSub!: Phaser.GameObjects.Text;
+  private offs: (() => void)[] = [];
+  private pause!: PauseMenu;
+  private endBtn!: ButtonHandle;
+  private levelRing: Phaser.GameObjects.Graphics | null = null;
   private readonly names = new Map<string, { name: string; team: 'blue' | 'red' }>();
 
   constructor() {
@@ -43,8 +66,36 @@ export class HudScene extends Phaser.Scene {
       .setDepth(2)
       .setVisible(false);
 
+    this.banner = this.add.text(0, 0, '', { ...style, fontSize: '26px', strokeThickness: 6 }).setOrigin(0.5).setDepth(4).setVisible(false);
+    this.levelText = this.add.text(0, 0, 'Lên cấp!', { ...style, fontSize: '30px', color: '#fde047', fontStyle: 'bold', strokeThickness: 6 }).setOrigin(0.5).setDepth(4).setVisible(false);
+    this.endShade = this.add.rectangle(0, 0, 10, 10, 0x000000, 0.6).setOrigin(0, 0).setDepth(6).setVisible(false);
+    this.endTitle = this.add.text(0, 0, '', { ...style, fontSize: '64px', fontStyle: 'bold', strokeThickness: 8 }).setOrigin(0.5).setDepth(7).setVisible(false);
+    this.endSub = this.add.text(0, 0, '', { ...style, fontSize: '20px' }).setOrigin(0.5).setDepth(7).setVisible(false);
     const off = this.net.on('death', (ev) => this.onDeath(ev));
-    this.events.once('shutdown', off);
+    this.offs.push(
+      this.net.on('announce', (ev) => {
+        const b = bannerFor(ev, frame.snap?.local?.team ?? this.net.team, (id) => this.labelOf(id).label);
+        if (b) this.bannerQueue.push(b);
+        while (this.bannerQueue.length > 4) this.bannerQueue.shift();
+      }),
+      this.net.on('levelUp', (ev) => {
+        if (ev.heroId === frame.snap?.local?.id) this.levelAt = this.time.now;
+      }),
+    );
+    this.bar = new SkillBar(this, this.net);
+    this.pause = new PauseMenu(this, () => leaveToMenu(this));
+    const onTogglePause = (): void => { if (snapshotPhase() !== 'ended') this.pause.toggle(); };
+    this.game.events.on('toggle-pause', onTogglePause);
+    this.endBtn = makeButton(this, 0, 0, 240, 48, 'Về menu', () => leaveToMenu(this), { primary: true, size: 22 });
+    for (const o of [this.endBtn.box, this.endBtn.text]) o.setDepth(8).setVisible(false);
+    this.events.once('shutdown', () => {
+      off();
+      for (const o of this.offs) o();
+      this.offs = [];
+      this.bar.destroy();
+      this.game.events.off('toggle-pause', onTogglePause);
+      this.pause.destroy();
+    });
   }
 
   private labelOf(id: string | undefined): { label: string; team: 'blue' | 'red' | null } {
@@ -75,14 +126,69 @@ export class HudScene extends Phaser.Scene {
     while (this.feed.length > FEED_MAX) this.feed.shift()?.text.destroy();
   }
 
+  /** One banner at a time, 3 s each (fade in/out), center-top of the screen. */
+  private updateBanner(now: number, w: number, h: number): void {
+    const BANNER_MS = 3000;
+    if (now - this.bannerAt >= BANNER_MS) {
+      const next = this.bannerQueue.shift();
+      if (next) {
+        this.bannerAt = now;
+        this.banner.setText(next.text).setColor(next.color);
+      }
+    }
+    const age = now - this.bannerAt;
+    const on = age >= 0 && age < BANNER_MS;
+    this.banner.setVisible(on).setPosition(w / 2, h * 0.2);
+    if (on) {
+      const a = Math.min(1, age / 250, (BANNER_MS - age) / 400);
+      this.banner.setAlpha(Math.max(0, a)).setScale(1 + (1 - Math.min(1, age / 250)) * 0.3);
+    }
+  }
+
+  /** "Lên cấp!" text rising above the skill bar plus an expanding ring of light. */
+  private updateLevelUp(now: number, w: number, h: number, show: boolean): void {
+    const LIFE = 1800;
+    const age = now - this.levelAt;
+    const on = show && age >= 0 && age < LIFE;
+    this.levelText.setVisible(on);
+    this.levelRing?.clear();
+    if (!on) return;
+    const k = age / LIFE;
+    const cx = w / 2;
+    const cy = h - 150;
+    this.levelText.setPosition(cx, cy - 40 * k).setAlpha(k < 0.7 ? 1 : 1 - (k - 0.7) / 0.3);
+    if (!this.levelRing) this.levelRing = this.add.graphics().setDepth(3);
+    const e = 1 - (1 - k) * (1 - k);
+    this.levelRing.lineStyle(4, 0xfde047, 1 - k).strokeEllipse(cx, h - 70, 120 + 380 * e, 30 + 90 * e);
+    this.levelRing.lineStyle(2, 0xffffff, (1 - k) * 0.8).strokeEllipse(cx, h - 70, 60 + 200 * e, 16 + 50 * e);
+  }
+
+  /** Victory / defeat overlay once the server phase is 'ended'. */
+  private updateEnd(snap: Snapshot | null, w: number, h: number): void {
+    const ended = snap?.phase === 'ended';
+    this.endShade.setVisible(ended).setSize(w, h);
+    this.endTitle.setVisible(ended).setPosition(w / 2, h / 2 - 20);
+    this.endSub.setVisible(ended).setPosition(w / 2, h / 2 + 40);
+    for (const o of [this.endBtn.box, this.endBtn.text]) o.setVisible(ended);
+    if (ended) this.endBtn.setPos(w / 2, h / 2 + 110);
+    if (ended && this.pause.open) this.pause.destroy();
+    if (!ended || !snap) return;
+    const myTeam = snap.local?.team ?? this.net.team;
+    const win = snap.winner !== '' && snap.winner === myTeam;
+    this.endTitle.setText(win ? 'CHIẾN THẮNG' : 'THẤT BẠI').setColor(win ? '#fde047' : '#fca5a5');
+    this.endSub.setText(win ? 'Nhà chính địch đã bị phá hủy' : 'Nhà chính của bạn đã bị phá hủy');
+  }
+
   override update(): void {
     const snap = frame.snap;
     const w = this.scale.width;
     const h = this.scale.height;
     const fps = Math.round(this.game.loop.actualFps);
-    this.text.setText(`FPS ${fps}  Ping ${Math.round(this.net.pingMs)} ms`);
+    this.text.setText(`FPS ${fps}  Ping ${Math.round(this.net.pingMs)} ms${audioSettings.data.muted ? '  [Tắt tiếng - M]' : ''}`);
 
     if (snap) for (const hero of snap.heroes) this.names.set(hero.id, { name: hero.name, team: hero.team as 'blue' | 'red' });
+
+    this.bar.update(snap, w, h);
 
     const local = snap?.local;
     const dead = !!local?.dead;
@@ -95,6 +201,9 @@ export class HudScene extends Phaser.Scene {
     }
 
     const now = this.time.now;
+    this.updateBanner(now, w, h);
+    this.updateLevelUp(now, w, h, !!local && !dead);
+    this.updateEnd(snap, w, h);
     for (let i = this.feed.length - 1; i >= 0; i--) {
       const f = this.feed[i]!;
       if (now - f.born > FEED_LIFE_MS) {

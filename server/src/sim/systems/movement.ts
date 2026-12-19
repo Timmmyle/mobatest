@@ -8,10 +8,18 @@
  *  3. Soft separation (T2.1): overlapping living heroes are pushed apart a fraction of the overlap
  *     per tick (not a hard collision; heroes can still squeeze past each other). Client prediction
  *     ignores this; reconciliation smooths the small correction.
- * (Later: dash / knockback / pull.)
+ *  0. Forced / scripted motion first (dash, leap, knockback, pull – skills/motion.ts) for every unit;
+ *     a unit with a motion ignores WASD and auto-approach.
+ *  4. Structures (M4): living towers / nexus are circle obstacles. WASD steps push out of them right
+ *     after each step (same pushOutOfObstacles as client prediction); a final pass resolves every
+ *     other moving unit (motions, approach, separation).
+ * Stun / root / taunt / cast time / rooted channel block WASD (units.canMove); taunt keeps auto-approach.
  */
 import { INPUT_STEP_MS, TICK_MS, moveCircle, resolveCircle, stepMove } from '@rift/shared';
+import { pushOutOfObstacles } from '../obstacles';
+import { stepMotion } from '../skills/motion';
 import type { SimHero } from '../types';
+import { canApproach, canMove, hasStatus } from '../units';
 import { SEPARATION_MAX_PUSH, SEPARATION_RATE } from '../tuning';
 import type { World } from '../World';
 import { edgeDistance, isAttackableBy } from './combat';
@@ -20,24 +28,47 @@ import { edgeDistance, isAttackableBy } from './combat';
 const APPROACH_SLACK = 0.5;
 
 export function movementSystem(world: World): void {
+  for (const s of world.summons.values()) if (s.motion && !s.dead) stepMotion(world, s);
+  // minions / monsters can be knocked back or pulled too (structures never get a motion)
+  for (const n of world.npcs.values()) if (n.motion && !n.dead) stepMotion(world, n);
   for (const hero of world.heroes.values()) {
-    if (!hero.dead) {
-      for (const move of hero.pendingMoves) {
-        const p = stepMove(world.grid, hero, move, hero.stats.moveSpeed, INPUT_STEP_MS, hero.radius);
-        hero.x = p.x;
-        hero.y = p.y;
-        if (move.x !== 0 || move.y !== 0) hero.facing = Math.atan2(move.y, move.x);
+    if (!hero.dead && !(hero.motion && stepMotion(world, hero))) {
+      const ox = hero.x;
+      const oy = hero.y;
+      if (canMove(hero)) {
+        for (const move of hero.pendingMoves) {
+          let p = stepMove(world.grid, hero, move, hero.stats.moveSpeed, INPUT_STEP_MS, hero.radius);
+          if (world.obstacles.length) p = pushOutOfObstacles(world.grid, p.x, p.y, hero.radius, world.obstacles);
+          hero.x = p.x;
+          hero.y = p.y;
+          if (move.x !== 0 || move.y !== 0) hero.facing = Math.atan2(move.y, move.x);
+        }
       }
-      if (!hero.movedByInput) approachTarget(world, hero);
+      if ((!hero.movedByInput || hasStatus(hero, 'taunt')) && canApproach(hero)) approachTarget(world, hero);
+      if (hero.x !== ox || hero.y !== oy) hero.lastMovedAt = world.timeMs;
     }
     hero.pendingMoves.length = 0;
   }
   separateHeroes(world);
+  if (world.obstacles.length) resolveObstacles(world);
+}
+
+/** Pushes every living non-structure unit out of living structures. */
+function resolveObstacles(world: World): void {
+  const push = (u: { x: number; y: number; radius: number; dead: boolean }) => {
+    if (u.dead) return;
+    const p = pushOutOfObstacles(world.grid, u.x, u.y, u.radius, world.obstacles);
+    u.x = p.x;
+    u.y = p.y;
+  };
+  for (const h of world.heroes.values()) push(h);
+  for (const s of world.summons.values()) push(s);
+  for (const n of world.npcs.values()) if (!n.structure) push(n);
 }
 
 function approachTarget(world: World, hero: SimHero): void {
   if (!hero.chasing || !hero.attackTargetId || hero.windupEndsAt > 0) return;
-  const target = world.heroes.get(hero.attackTargetId);
+  const target = world.getUnit(hero.attackTargetId);
   if (!isAttackableBy(hero, target)) return;
   const gap = edgeDistance(hero, target) - hero.stats.attackRange;
   if (gap <= 0) return;
@@ -46,7 +77,8 @@ function approachTarget(world: World, hero: SimHero): void {
   const d = Math.hypot(dx, dy);
   if (d <= 0) return;
   const step = Math.min((hero.stats.moveSpeed * TICK_MS) / 1000, gap + APPROACH_SLACK);
-  const p = moveCircle(world.grid, hero, (dx / d) * step, (dy / d) * step, hero.radius);
+  let p = moveCircle(world.grid, hero, (dx / d) * step, (dy / d) * step, hero.radius);
+  if (world.obstacles.length) p = pushOutOfObstacles(world.grid, p.x, p.y, hero.radius, world.obstacles);
   hero.x = p.x;
   hero.y = p.y;
   hero.facing = Math.atan2(dy, dx);
@@ -55,7 +87,7 @@ function approachTarget(world: World, hero: SimHero): void {
 /** Pairwise soft push. Pushes are computed first and applied after, so order does not matter. */
 function separateHeroes(world: World): void {
   const list: SimHero[] = [];
-  for (const h of world.heroes.values()) if (!h.dead) list.push(h);
+  for (const h of world.heroes.values()) if (!h.dead && !h.motion) list.push(h);
   if (list.length < 2) return;
   const px = new Float64Array(list.length);
   const py = new Float64Array(list.length);

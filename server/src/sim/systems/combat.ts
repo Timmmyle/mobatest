@@ -11,8 +11,19 @@
  * attackSpeed exactly despite the 50 ms tick.
  */
 import { BASIC_ATTACK_PICK_RADIUS, TICK_MS, type Team, type Vec2 } from '@rift/shared';
-import type { SimHero } from '../types';
-import { ATTACK_LEASH, BASIC_PROJECTILE_RADIUS, MAX_WINDUP_FRACTION, WINDUP_FRACTION } from '../tuning';
+import { dealDamage } from '../skills/effects';
+import { fireHooks } from '../skills/hooks';
+import { startScript } from '../skills/runner';
+import type { SimHero, SimUnit, SkillCtx } from '../types';
+import { canAttack, isTargetableBy, statusOf } from '../units';
+import {
+  ATTACK_CHASE_MAX_MS,
+  ATTACK_HOLD_MS,
+  ATTACK_LEASH,
+  BASIC_PROJECTILE_RADIUS,
+  MAX_WINDUP_FRACTION,
+  WINDUP_FRACTION,
+} from '../tuning';
 import type { World } from '../World';
 
 /** Edge-to-edge distance between two circles (negative when overlapping). */
@@ -20,9 +31,9 @@ export function edgeDistance(a: { x: number; y: number; radius: number }, b: { x
   return Math.hypot(b.x - a.x, b.y - a.y) - a.radius - b.radius;
 }
 
-/** Can `attacker` target `target` with a basic attack? */
-export function isAttackableBy(attacker: { team: Team; id: string }, target: SimHero | undefined): target is SimHero {
-  return !!target && !target.dead && target.team !== attacker.team && target.id !== attacker.id;
+/** Can `attacker` target `target` with a basic attack? (alive enemy, not untargetable, not stealthed) */
+export function isAttackableBy(attacker: { team: Team; id: string }, target: SimUnit | undefined): target is SimUnit {
+  return !!target && target.team !== attacker.team && target.id !== attacker.id && isTargetableBy(attacker.team, target);
 }
 
 /** Milliseconds between two basic attacks. */
@@ -37,11 +48,11 @@ export function attackWindupMs(hero: SimHero): number {
   return Math.min(w, period * MAX_WINDUP_FRACTION);
 }
 
-/** Enemy hero nearest to `point` whose edge is within `radius` of it. Ties → first inserted. */
-export function pickEnemyNear(world: World, attacker: SimHero, point: Vec2, radius = BASIC_ATTACK_PICK_RADIUS): SimHero | undefined {
-  let best: SimHero | undefined;
+/** Enemy unit nearest to `point` whose edge is within `radius` of it. Ties → first inserted (heroes first). */
+export function pickEnemyNear(world: World, attacker: SimHero, point: Vec2, radius = BASIC_ATTACK_PICK_RADIUS): SimUnit | undefined {
+  let best: SimUnit | undefined;
   let bestD = Infinity;
-  for (const u of world.heroes.values()) {
+  for (const u of world.allUnits()) {
     if (!isAttackableBy(attacker, u)) continue;
     const d = Math.hypot(u.x - point.x, u.y - point.y) - u.radius;
     if (d <= radius && d < bestD) {
@@ -54,7 +65,7 @@ export function pickEnemyNear(world: World, attacker: SimHero, point: Vec2, radi
 
 /** Applies one validated `attack` command. Invalid / missing target → no change. */
 export function applyAttackCommand(world: World, hero: SimHero, cmd: { targetId?: string; point?: Vec2 }): void {
-  let target: SimHero | undefined = cmd.targetId ? world.heroes.get(cmd.targetId) : undefined;
+  let target: SimUnit | undefined = cmd.targetId ? world.getUnit(cmd.targetId) : undefined;
   if (!isAttackableBy(hero, target)) target = cmd.point ? pickEnemyNear(world, hero, cmd.point) : undefined;
   if (!target) return;
   if (target.id !== hero.attackTargetId) {
@@ -62,6 +73,29 @@ export function applyAttackCommand(world: World, hero: SimHero, cmd: { targetId?
     hero.attackTargetId = target.id;
   }
   hero.chasing = true;
+  hero.lastAttackCmdAt = world.timeMs;
+}
+
+/**
+ * Attack lock rules (GAME_DESIGN §3):
+ *  - held (attack command within ATTACK_HOLD_MS): keep the lock and chase;
+ *  - single click: chase until in range or ATTACK_CHASE_MAX_MS, then fight in place;
+ *  - released: the lock ends as soon as the target is out of range (walking away ends the fight).
+ * Taunt overrides all of this (status system re-applies the lock every tick).
+ * Returns false when the lock was dropped.
+ */
+function keepLock(world: World, hero: SimHero, dist: number, range: number): boolean {
+  if (statusOf(hero, 'taunt')) return true;
+  const sinceCmd = world.timeMs - hero.lastAttackCmdAt;
+  const held = sinceCmd <= ATTACK_HOLD_MS;
+  if (dist <= range) {
+    if (!held) hero.chasing = false;
+    return true;
+  }
+  if (held) return true;
+  if (hero.chasing && sinceCmd <= ATTACK_CHASE_MAX_MS) return true;
+  clearAttack(hero);
+  return false;
 }
 
 /** Aborts the current windup; the attack timer is refunded (the attack never happened). */
@@ -83,7 +117,11 @@ export function combatSystem(world: World): void {
   const now = world.timeMs;
   for (const hero of world.heroes.values()) {
     if (hero.dead || !hero.attackTargetId) continue;
-    const target = world.heroes.get(hero.attackTargetId);
+    if (!canAttack(hero)) {
+      cancelWindup(hero);
+      continue;
+    }
+    const target = world.getUnit(hero.attackTargetId);
     if (!isAttackableBy(hero, target)) {
       clearAttack(hero);
       continue;
@@ -101,6 +139,7 @@ export function combatSystem(world: World): void {
       continue;
     }
 
+    if (!keepLock(world, hero, dist, range)) continue;
     if (hero.movedByInput || dist > range) continue;
     hero.facing = Math.atan2(target.y - hero.y, target.x - hero.x);
     if (now < hero.attackReadyAt) continue;
@@ -115,16 +154,37 @@ export function combatSystem(world: World): void {
   }
 }
 
-/** Windup finished: melee → damage now (applied in the damage step), ranged → homing projectile. */
-function fire(world: World, hero: SimHero, target: SimHero): void {
+/**
+ * Windup finished: onBasicAttack hooks (damageMult / replaceAttack), then melee → damage now
+ * (applied in the damage step), ranged → homing projectile. Attacking breaks stealth.
+ */
+function fire(world: World, hero: SimHero, target: SimUnit): void {
   hero.windupEndsAt = 0;
   hero.windupStart = -1;
-  const amount = hero.stats.ad;
-  if (!hero.attack.ranged) {
-    world.queueDamage({ sourceId: hero.id, targetId: target.id, amount, damageType: 'physical', isBasicAttack: true });
+  if (hero.statuses.length) hero.statuses = hero.statuses.filter((s) => s.type !== 'stealth');
+  const hook = hero.hooks.length ? fireHooks(world, hero, 'onBasicAttack', target) : { damageMult: 1 };
+  const angle = Math.atan2(target.y - hero.y, target.x - hero.x);
+  if ('replaceAttack' in hook && hook.replaceAttack) {
+    const ctx: SkillCtx = {
+      casterId: hero.id,
+      team: hero.team,
+      skillId: hero.def?.passive.id ?? '',
+      slot: 0,
+      rank: 1,
+      dir: { x: Math.cos(angle), y: Math.sin(angle) },
+      point: { x: target.x, y: target.y },
+      targetId: target.id,
+      castId: world.nextCastId(),
+      source: 'basic',
+    };
+    startScript(world, hook.replaceAttack, ctx);
     return;
   }
-  const angle = Math.atan2(target.y - hero.y, target.x - hero.x);
+  const amount = hero.stats.ad * hook.damageMult;
+  if (!hero.attack.ranged) {
+    dealDamage(world, hero, target, amount, 'physical', { basic: true, kind: 'basic' });
+    return;
+  }
   world.addProjectile({
     ownerId: hero.id,
     team: hero.team,

@@ -29,3 +29,27 @@ export function attackTargetOf(hero: unknown): string {
 export function attackingAtOf(e: unknown): number {
   return (e as { attackingAt?: number }).attackingAt ?? -1e9;
 }
+
+/** Fields engine adds to HeroView for the skill system (T3.1). Optional so older/fake nets keep working. */
+export function heroIdOf(e: { defId: string }): string {
+  return (e as { heroId?: string }).heroId || e.defId;
+}
+
+export function castingUntilOf(e: unknown): number {
+  return (e as { castingUntil?: number }).castingUntil ?? 0;
+}
+
+export function channelUntilOf(e: unknown): number {
+  return (e as { channelUntil?: number }).channelUntil ?? 0;
+}
+
+/** Dev-only net helpers (T3.1). Undefined on production nets. */
+export interface DevApi {
+  teleport(x: number, y: number): void;
+  setLevel(n: number): void;
+  resetCooldowns(): void;
+}
+
+export function devOf(net: unknown): DevApi | undefined {
+  return (net as { dev?: DevApi }).dev;
+}

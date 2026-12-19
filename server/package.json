@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit --checkers 2 -p tsconfig.json",
     "build": "node scripts/build.mjs",
     "start": "node dist/index.js"
   },

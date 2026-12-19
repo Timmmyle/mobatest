@@ -126,3 +126,17 @@ describe('LocalPredictor', () => {
     expect(pred.pendingCount).toBe(0);
   });
 });
+
+describe('LocalPredictor – structure obstacles (M4)', () => {
+  it('never walks into a living tower circle', () => {
+    const open = buildCollisionGrid({ cols: 20, rows: 5, tileSize: 48, tiles: ['#'.repeat(20), '#' + '.'.repeat(18) + '#', '#' + '.'.repeat(18) + '#', '#' + '.'.repeat(18) + '#', '#'.repeat(20)] });
+    const pred = new LocalPredictor(open);
+    pred.reconcile({ x: 100, y: 120 }, 0, P);
+    pred.setObstacles([{ x: 300, y: 120, r: 24 }]);
+    for (let i = 1; i <= 30; i++) pred.applyInput(i, { x: 1, y: 0 }, P, i * INPUT_STEP_MS);
+    expect(pred.position.x).toBeLessThanOrEqual(300 - 24 - P.radius + 1e-6);
+    pred.setObstacles([]);
+    for (let i = 31; i <= 50; i++) pred.applyInput(i, { x: 1, y: 0 }, P, i * INPUT_STEP_MS);
+    expect(pred.position.x).toBeGreaterThan(300);
+  });
+});

@@ -143,10 +143,10 @@ export interface TowerStats {
 }
 
 export const TOWER_STATS: Readonly<Record<'outer' | 'inner' | 'nexus', TowerStats>> = {
-  outer: { maxHp: 3000, damage: 150, range: 700, attackSpeed: 1 },
-  inner: { maxHp: 3500, damage: 170, range: 700, attackSpeed: 1 },
+  outer: { maxHp: 3000, damage: 150, range: 550, attackSpeed: 1 },
+  inner: { maxHp: 3500, damage: 170, range: 550, attackSpeed: 1 },
   /** TBD: nexus guard tower has no numbers in GAME_DESIGN; uses inner tower values. */
-  nexus: { maxHp: 3500, damage: 170, range: 700, attackSpeed: 1 },
+  nexus: { maxHp: 3500, damage: 170, range: 550, attackSpeed: 1 },
 };
 /** Each consecutive tower shot on the same hero: +25% damage. */
 export const TOWER_RAMP_PER_HIT = 0.25;

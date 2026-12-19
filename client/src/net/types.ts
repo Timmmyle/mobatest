@@ -42,6 +42,20 @@ export interface EntityView {
   radius?: number;
   /** Match time ms when the latest basic-attack windup started (T2.1, attack animation). 0/undefined = never. */
   attackingAt?: number;
+  /** Takes no damage right now (M4): protected tower / nexus, monster walking home. Draw a shield / grey bar. */
+  invulnerable?: boolean;
+  /** Current target of a tower / monster ('' = none) (M4): tower aim line. Heroes use attackTargetId. */
+  targetId?: string;
+  /** Timed jungle buffs (M4): id 'red' | 'blue' and match ms when it ends. */
+  buffs?: readonly BuffView[];
+}
+
+/** Timed jungle buff on a unit (M4). */
+export interface BuffView {
+  /** CampReward buffId: 'red' | 'blue'. */
+  id: string;
+  /** Match time ms. */
+  endsAt: number;
 }
 
 /** Render-ready hero. */
@@ -69,6 +83,27 @@ export interface HeroView extends EntityView {
   moveSpeed?: number;
   /** Locked basic-attack target id ('' = none) (T2.1). */
   attackTargetId?: string;
+  /** HeroDef id ('' / undefined = dev hero without HeroDef) (T3.1). */
+  heroId?: string;
+  /** Match time ms when the current cast time ends; 0/undefined = not casting (T3.1). */
+  castingUntil?: number;
+  /** Slot being cast (0 = none) (T3.1). */
+  castingSlot?: number;
+  /** Match time ms when the current channel ends; 0/undefined = not channeling (T3.1). */
+  channelUntil?: number;
+  /** XP still needed for the next level (0 at max level) (M4, from XP_TABLE). */
+  xpToNext?: number;
+  /** Total XP at the start of the current level / of the next level (XP bar = (xp − start) / (end − start)) (M4). */
+  xpLevelStart?: number;
+  xpLevelEnd?: number;
+  /** Server-side bot (T6.1): the client may tag its name. */
+  isBot?: boolean;
+  /**
+   * In stealth (status 'stealth', e.g. Kage skill 2). Enemies in stealth are never in the Snapshot
+   * (the server withholds their position), so a stealthed hero here is yourself or an ally:
+   * draw it translucent.
+   */
+  stealthed?: boolean;
 }
 
 /** Persistent skill zone to draw. */
@@ -85,6 +120,12 @@ export interface ZoneView {
   width: number;
   angle: number;
   endsAt: number;
+  /** ZoneAction.fx visual hint (T3.1). */
+  fx?: string;
+  /** Hidden from enemies (trap): do not draw when zone.team !== your team (T3.1, server filtering in M5). */
+  hidden?: boolean;
+  /** Trap not triggered yet (T3.1). */
+  armed?: boolean;
 }
 
 /** Basic-attack projectile in flight (T2.1), interpolated like units. */
@@ -96,7 +137,10 @@ export interface ProjectileView {
   y: number;
   angle: number;
   radius: number;
+  /** Basic attack: 'basic_<class>'; skill projectile: the skill id. */
   fx: string;
+  /** Skill id for skill projectiles, '' / undefined for basic attacks (T3.1). */
+  skillId?: string;
 }
 
 /** Everything a frame needs. Only contains what this client is allowed to see (fog filtered server-side). */
@@ -106,6 +150,7 @@ export interface Snapshot {
   phase: 'waiting' | 'heroSelect' | 'playing' | 'ended';
   winner: Team | '';
   local: HeroView | null;
+  /** Heroes this client can see. Enemies whose position the server withholds (stealth; fog in M5) are absent. */
   heroes: readonly HeroView[];
   units: readonly EntityView[];
   zones: readonly ZoneView[];
@@ -147,6 +192,19 @@ export interface GameNet {
   onConnectionChange(cb: (state: 'connected' | 'reconnecting' | 'closed') => void): () => void;
 
   leave(): Promise<void>;
+
+  /** Dev commands (T3.1). Present in dev builds; the server ignores them when NODE_ENV=production. */
+  dev?: DevCommands;
+}
+
+/** Dev / testing helpers (T3.1). */
+export interface DevCommands {
+  /** Teleport the own hero (world px, nearest free spot). */
+  teleport(x: number, y: number): void;
+  /** Set the own hero level 1..10 (e.g. 4 to learn the ult). */
+  setLevel(level: number): void;
+  /** All own skills ready. */
+  resetCooldowns(): void;
 }
 
 /** Factory implemented by net/ in T1.2: `joinMatch(options)` → GameNet. */

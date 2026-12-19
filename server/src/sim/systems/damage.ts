@@ -1,16 +1,32 @@
 /*
  * System 10 – damage + 11 – death.
  * All damage queued during the tick is applied here in queue order; deaths are resolved only
- * after every hit of the tick landed (two heroes can trade a lethal hit in the same tick).
- * Physical damage is reduced by armor, magic by magic resist (shared mitigate()); true is not.
+ * after every hit of the round landed (two heroes can trade a lethal hit in the same tick).
+ * Per hit: untargetable or invulnerable (structure protection, monster walking home) → ignored; mitigate (physical → armor, magic → mr, true → none) →
+ * shields (soonest-expiring first) → HP → `undying` keeps HP ≥ 1 → trackDamage marks → onDamaged hooks.
+ * Effects fired here (onDamaged, onKill, zone onUnitDeath, onUnitDeathNearby) may queue more
+ * damage: it is applied in a following round of the same tick (bounded).
  * Class trait (fighter): a basic attack heals the attacker 3% of its missing HP, applied after
- * all damage of the tick (so a hero dying this tick is not healed back).
+ * the round's damage (so a hero dying this tick is not healed back).
  */
 import { CLASS_TRAITS, mitigate, respawnTimeMs, type HeroClass } from '@rift/shared';
-import type { SimHero } from '../types';
+import { interruptHero } from '../skills/cast';
+import { healUnit } from '../skills/effects';
+import { fireDeathNearby, fireHooks } from '../skills/hooks';
+import { cancelMotion } from '../skills/motion';
+import type { SimHero, SimNpc, SimSummon, SimUnit } from '../types';
 import { ASSIST_WINDOW_MS } from '../tuning';
+import { hasStatus, isHero, isUntargetable } from '../units';
 import type { World } from '../World';
 import { clearAttack } from './combat';
+import { onMonsterDamaged, onMonsterDeath } from './jungle';
+import { onMinionDeath } from './minions';
+import { heroKillRewards } from './progression';
+import { onStructureDestroyed } from './structures';
+import { clearUnitEffects } from './status';
+import { zoneDeathTriggers } from './zones';
+
+const MAX_ROUNDS = 8;
 
 /** Fraction of missing HP a basic attack heals, per class trait (GAME_DESIGN §4). */
 function basicAttackHealPct(heroClass: HeroClass): number {
@@ -19,63 +35,115 @@ function basicAttackHealPct(heroClass: HeroClass): number {
 }
 
 export function damageSystem(world: World): void {
+  for (let round = 0; round < MAX_ROUNDS && world.pendingDamage.length > 0; round++) applyRound(world);
+  world.pendingDamage.length = 0;
+}
+
+function applyRound(world: World): void {
   const now = world.timeMs;
-  const queue = world.pendingDamage;
-  if (queue.length === 0) return;
+  const queue = world.pendingDamage.splice(0, world.pendingDamage.length);
   const killers = new Map<string, string>();
   const healers: SimHero[] = [];
+  const victims: SimUnit[] = [];
 
   for (const d of queue) {
-    const target = world.heroes.get(d.targetId);
-    if (!target || target.dead) continue;
-    const source = world.heroes.get(d.sourceId);
+    const target = world.getUnit(d.targetId);
+    if (!target || target.dead || target.invulnerable || isUntargetable(target)) continue;
+    const source = world.getUnit(d.sourceId);
     const resist = d.damageType === 'physical' ? target.stats.armor : d.damageType === 'magic' ? target.stats.mr : 0;
     const amount = d.damageType === 'true' ? d.amount : mitigate(d.amount, resist);
+    // shields: soonest-expiring first
+    let rest = amount;
+    let absorbed = 0;
+    if (target.shields.length) {
+      target.shields.sort((a, b) => a.endsAt - b.endsAt);
+      for (const sh of target.shields) {
+        if (rest <= 0) break;
+        const take = Math.min(sh.amount, rest);
+        sh.amount -= take;
+        rest -= take;
+        absorbed += take;
+      }
+      target.shields = target.shields.filter((s) => s.amount > 1e-9);
+    }
     const wasAlive = target.hp > 0;
-    target.hp -= amount;
-    if (source && source.team !== target.team) target.damagedBy.set(source.id, now);
-    if (wasAlive && target.hp <= 0) killers.set(target.id, d.sourceId);
+    target.hp -= rest;
+    if (target.hp < 1 && hasStatus(target, 'undying')) target.hp = 1;
+    target.lastDamagedAt = now;
+    const credit = creditOf(world, source);
+    if (credit && isHero(credit) && isHero(target) && credit.team !== target.team) {
+      target.damagedBy.set(credit.id, now);
+      if (amount > 0) world.heroHits.push({ attackerId: credit.id, victimId: target.id });
+    }
+    if ((target as SimNpc).monster && amount > 0) onMonsterDamaged(world, target as SimNpc, d.sourceId);
+    for (const m of target.marks) if (m.trackDamage && m.sourceId === d.sourceId) m.tracked += amount;
+    if (wasAlive && target.hp <= 0) {
+      killers.set(target.id, d.sourceId);
+      victims.push(target);
+    }
     world.emit({
       type: 'damage',
       data: {
         sourceId: d.sourceId,
         targetId: target.id,
         amount,
-        absorbed: 0,
+        absorbed,
         damageType: d.damageType,
-        source: d.isBasicAttack ? 'basic' : 'skill',
+        source: d.kind ?? (d.isBasicAttack ? 'basic' : 'skill'),
         x: target.x,
         y: target.y,
       },
     });
-    if (d.isBasicAttack && source && basicAttackHealPct(source.heroClass) > 0) healers.push(source);
+    if (d.isBasicAttack && isHero(source) && basicAttackHealPct(source.heroClass) > 0) healers.push(source);
+    if (target.hooks.length && amount > 0 && target.hp > 0) fireHooks(world, target, 'onDamaged', source);
   }
-  queue.length = 0;
 
   for (const h of healers) {
     if (h.dead || h.hp <= 0) continue;
-    const amount = (h.stats.maxHp - h.hp) * basicAttackHealPct(h.heroClass);
-    if (amount <= 0) continue;
-    h.hp = Math.min(h.stats.maxHp, h.hp + amount);
-    if (amount >= 1) world.emit({ type: 'heal', data: { targetId: h.id, amount, x: h.x, y: h.y } });
+    healUnit(world, h, (h.stats.maxHp - h.hp) * basicAttackHealPct(h.heroClass));
   }
 
-  for (const hero of world.heroes.values()) {
-    if (!hero.dead && hero.hp <= 0) killHero(world, hero, killers.get(hero.id));
+  for (const u of victims) {
+    if (!u.dead && u.hp <= 0) killUnit(world, u, killers.get(u.id));
   }
+}
+
+/** Resolves a unit death: score, events, hooks (onKill, zone onUnitDeath, onUnitDeathNearby). */
+export function killUnit(world: World, u: SimUnit, killerId: string | undefined): void {
+  u.dead = true;
+  u.hp = 0;
+  cancelMotion(world, u);
+  const killer = creditOf(world, killerId ? world.getUnit(killerId) : undefined);
+  if (isHero(u)) killHero(world, u, killer?.id);
+  else {
+    world.emit({ type: 'death', data: { unitId: u.id, unitKind: u.kind, ...(killer ? { killerId: killer.id } : {}), assistIds: [] } });
+    for (const h of world.heroes.values()) if (h.attackTargetId === u.id) clearAttack(h);
+    if (u.kind === 'summon') world.summons.delete(u.id);
+    const npc = u as SimNpc;
+    if (npc.structure) onStructureDestroyed(world, npc, killer?.id);
+    else if (npc.monster) onMonsterDeath(world, npc, killer?.id);
+    else if (npc.minion) onMinionDeath(world, npc, killer?.id);
+  }
+  if (killer && !killer.dead && killer.team !== u.team && killer.hooks.length) fireHooks(world, killer, 'onKill', u);
+  if (world.zones.size) zoneDeathTriggers(world, u);
+  fireDeathNearby(world, u);
+  clearUnitEffects(u);
 }
 
 function killHero(world: World, hero: SimHero, killerId: string | undefined): void {
   const now = world.timeMs;
-  hero.dead = true;
-  hero.hp = 0;
   hero.deaths++;
   hero.respawnAt = now + respawnTimeMs(hero.level);
   clearAttack(hero);
+  interruptHero(world, hero);
   hero.pendingMoves.length = 0;
+  hero.castQueue.length = 0;
 
-  const killer = killerId ? world.heroes.get(killerId) : undefined;
-  if (killer && killer.team !== hero.team) killer.kills++;
+  const killer = killerId ? world.getUnit(killerId) : undefined;
+  if (isHero(killer) && killer.team !== hero.team) {
+    killer.kills++;
+    heroKillRewards(world, killer, hero);
+  }
   const assistIds: string[] = [];
   for (const [id, at] of hero.damagedBy) {
     if (id === killerId || now - at > ASSIST_WINDOW_MS) continue;
@@ -97,4 +165,10 @@ function killHero(world: World, hero: SimHero, killerId: string | undefined): vo
       respawnAt: hero.respawnAt,
     },
   });
+}
+
+/** Summons credit their owner (kills, assists). */
+function creditOf(world: World, u: SimUnit | undefined): SimUnit | undefined {
+  if (u && u.kind === 'summon') return world.getUnit((u as SimSummon).ownerId) ?? u;
+  return u;
 }

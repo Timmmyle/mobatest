@@ -111,13 +111,58 @@ describe('basic attack – targeting and range', () => {
     move(w, 'a', 0, -1); // WASD in the same tick: cancels approach, keeps the lock
     move(w, 'a', 0, 1);
     const ev = run(w, 40);
-    expect(a.attackTargetId).toBe('b');
     expect(a.chasing).toBe(false);
     expect(hitsBy(ev, 'a')).toHaveLength(0);
-    // target walks into range → attack resumes without a new click
+    // M3 fix (GD §3): the button was released and the target is out of range → lock dropped.
+    expect(a.attackTargetId).toBe('');
+    // target later walks into range → NO attack without a new click
     put(b, a.x + a.radius + b.radius + 100, a.y);
     const ev2 = run(w, 30);
-    expect(hitsBy(ev2, 'a').length).toBeGreaterThan(0);
+    expect(hitsBy(ev2, 'a')).toHaveLength(0);
+  });
+
+  describe('attack lock lifetime (M3 fix, GD §3)', () => {
+    it('released: target walking out of range ends the fight; walking back does not restart it', () => {
+      const { w, a, b } = setup();
+      tough(b);
+      put(a, 800);
+      put(b, 800 + a.radius + b.radius + 50);
+      w.enqueueAttack('a', { targetId: 'b' });
+      const ev = run(w, 40); // 2s, single click, fight in place
+      expect(hitsBy(ev, 'a').length).toBeGreaterThan(0);
+      put(b, 800 + a.radius + b.radius + a.stats.attackRange + 400); // victim walks away
+      run(w, 2);
+      expect(a.attackTargetId).toBe('');
+      put(b, 800 + a.radius + b.radius + 50); // and comes back
+      expect(hitsBy(run(w, 40), 'a')).toHaveLength(0);
+    });
+
+    it('single click on a far target chases at most ATTACK_CHASE_MAX_MS', () => {
+      const { w, a, b } = setup();
+      tough(b);
+      put(a, 300);
+      put(b, 300 + 3000); // too far to reach in 3s at ~340px/s
+      w.enqueueAttack('a', { targetId: 'b' });
+      run(w, 20);
+      expect(a.chasing).toBe(true);
+      run(w, 60 + 2); // > 3s since the click
+      expect(a.attackTargetId).toBe('');
+      expect(a.chasing).toBe(false);
+    });
+
+    it('held button (command every 200ms) keeps chasing a fleeing target', () => {
+      const { w, a, b } = setup();
+      tough(b);
+      put(a, 300);
+      put(b, 300 + 3000);
+      for (let i = 0; i < 25; i++) {
+        // 5s of holding
+        w.enqueueAttack('a', { targetId: 'b' });
+        run(w, 4);
+      }
+      expect(a.attackTargetId).toBe('b');
+      expect(a.chasing).toBe(true);
+    });
   });
 
   it('attack {point} picks the enemy nearest the point within 120px, ignores allies and empty ground', () => {

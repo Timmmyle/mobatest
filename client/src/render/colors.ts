@@ -14,16 +14,8 @@ export const WORLD_COLOR: Record<WorldId, number> = {
 
 const WORLDS: readonly WorldId[] = ['light', 'east', 'machine', 'wild', 'abyss'];
 
-/** Known sample heroes; everything else is hashed to a world until real hero data is wired in. */
-const KNOWN_HERO_WORLD: Record<string, WorldId> = {
-  aldric: 'light',
-  pyra: 'east',
-  elara: 'wild',
-};
-
+/** Fallback only (hash) for heroes without a HeroDef; real heroes use HeroDef.world via heroInfo. */
 export function heroWorld(defId: string): WorldId {
-  const known = KNOWN_HERO_WORLD[defId];
-  if (known) return known;
   let h = 0;
   for (let i = 0; i < defId.length; i++) h = (h * 31 + defId.charCodeAt(i)) >>> 0;
   return WORLDS[h % WORLDS.length]!;

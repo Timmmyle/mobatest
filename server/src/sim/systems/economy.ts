@@ -1,14 +1,16 @@
 /*
  * System 12 – economy (T2.1 part): hero respawn and fountain heal.
- * (Passive gold, recall, level-up come in M4/M5.)
+ * M4: passive gold (progression.ts). Level-ups happen when XP is granted. Recall: M5.
  */
 import { FOUNTAIN_HEAL_PCT_PER_SEC, TICK_MS } from '@rift/shared';
 import { FOUNTAIN_RADIUS } from '../tuning';
 import type { World } from '../World';
 import { clearAttack } from './combat';
+import { passiveGold } from './progression';
 
 export function economySystem(world: World): void {
   const now = world.timeMs;
+  passiveGold(world);
   for (const hero of world.heroes.values()) {
     if (hero.dead) {
       if (now < hero.respawnAt) continue;

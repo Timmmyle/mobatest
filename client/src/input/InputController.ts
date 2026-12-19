@@ -33,6 +33,8 @@ export class InputController {
   private lastAttackAt = -1e9;
   private cursorIsSword = false;
   cameraLocked = true;
+  /** Set by the scene: true while aiming a skill or hovering the HUD, so the click is not a basic attack. */
+  blockAttack: () => boolean = () => false;
   readonly aim: Vec2 = { x: 0, y: 0 };
   /** Enemy currently under the cursor. */
   hoverId = '';
@@ -55,7 +57,7 @@ export class InputController {
     this.lockKey.on('down', () => (this.cameraLocked = !this.cameraLocked));
     scene.input.mouse?.disableContextMenu();
     scene.input.on('pointerdown', (p: Phaser.Input.Pointer) => {
-      if (!p.leftButtonDown()) return;
+      if (!p.leftButtonDown() || this.blockAttack()) return;
       this.holding = true;
       this.sendAttack(true);
     });
@@ -68,7 +70,7 @@ export class InputController {
   private sendAttack(force: boolean): void {
     const now = this.scene.time.now;
     if (!force && now - this.lastAttackAt < MOUSE.holdRepeatMs) return;
-    if (!this.canAct()) return;
+    if (!this.canAct() || this.blockAttack()) return;
     this.lastAttackAt = now;
     const target = this.pick(this.aim.x, this.aim.y);
     if (target) this.net.attack({ targetId: target.id });

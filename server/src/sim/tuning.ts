@@ -23,3 +23,95 @@ export const ASSIST_WINDOW_MS = 10_000;
 export const SEPARATION_RATE = 0.25;
 /** Soft hero separation: max push per hero per tick (px). */
 export const SEPARATION_MAX_PUSH = 6;
+
+// ── skills / statuses (T3.1) ──
+/** Knockback speed px/s when the status gives no duration. */
+export const KNOCKBACK_SPEED = 1000;
+/** Pull speed px/s when the status gives no duration. */
+export const PULL_SPEED = 1200;
+/** Summons attack enemies within this distance of their owner (SummonDef 'attackNearest'). */
+export const SUMMON_LEASH = 600;
+/** Idle summons stay this close to their owner. */
+export const SUMMON_FOLLOW_DISTANCE = 120;
+/**
+ * Extra skill points on top of skillPointsAtLevel(L). 0 since M4 (GAME_DESIGN §4: level 1 has 1 point,
+ * +1 per level). Kept as a knob for tests / dev.
+ */
+export const BONUS_SKILL_POINTS = 0;
+
+// ── attack lock (M3 fix: walking away must end the fight) ──
+/** An attack command counts as "held" this long (client resends every 200ms while the button is down). */
+export const ATTACK_HOLD_MS = 450;
+/** A single click chases the target at most this long. */
+export const ATTACK_CHASE_MAX_MS = 3000;
+
+// ── structures (M4) ──
+/** TBD (not in GAME_DESIGN): tower / nexus armor and magic resist. */
+export const STRUCTURE_ARMOR = 40;
+export const STRUCTURE_MR = 40;
+/** Collision / hit radius of a tower and of the nexus (client art: 40×40 tower, 144×144 nexus). */
+export const TOWER_RADIUS = 24;
+export const NEXUS_RADIUS = 64;
+/** Tower shot (homing) speed px/s. */
+export const TOWER_PROJECTILE_SPEED = 1400;
+/** Radius of the tower shot (visual + hit test). */
+export const TOWER_PROJECTILE_RADIUS = 12;
+
+// ── jungle (M4) ──
+/** Monsters walking home after a leash reset move this much faster than their move speed. */
+export const MONSTER_RETURN_SPEED_MULT = 1.5;
+/** Spread of monster spawn spots around the camp center when CampPlacement.spawns is missing (px). */
+export const CAMP_SPREAD = 70;
+/** Projectile speed for ranged monsters (px/s). */
+export const MONSTER_PROJECTILE_SPEED = 1000;
+
+// ── minions (M5) ──
+/** Collision radius per minion type (art 16–24 px). */
+export const MINION_RADIUS = { melee: 18, ranged: 16 } as const;
+/** Basic-attack windup per minion type (ms; attack speed comes from MINION_STATS). */
+export const MINION_WINDUP_MS = { melee: 250, ranged: 300 } as const;
+/** Minions notice enemies within this distance (center → enemy edge). Vision is 800 (GD §5). */
+export const MINION_AGGRO_RANGE = 700;
+/** A minion keeps its current target up to this far before re-picking. */
+export const MINION_LEASH_RANGE = 850;
+/** An enemy hero hitting an allied hero within this distance of a minion draws its attacks. */
+export const MINION_HELP_RADIUS = 700;
+/** How long minions keep attacking a hero drawn by a call for help (renewed by new hits). */
+export const MINION_HELP_MS = 2000;
+/** Ranged minion homing shot speed (px/s). */
+export const MINION_PROJECTILE_SPEED = 900;
+/** ProjectileState.fx of a ranged minion shot. */
+export const MINION_PROJECTILE_FX = 'minion_ranged';
+/** Spacing between minions of a wave at spawn (px). */
+export const MINION_SPAWN_SPACING = 44;
+/** Waypoint counts as reached within this distance (px). */
+export const WAYPOINT_REACH = 72;
+/** Within this distance a waypoint also counts as passed once the next one is closer. */
+export const WAYPOINT_PASS = 200;
+/** Soft separation between minions: fraction of the overlap per tick and max push (px). */
+export const MINION_SEPARATION_RATE = 0.3;
+export const MINION_SEPARATION_MAX_PUSH = 4;
+/** Stuck detection: if a walking unit moved less than this in STUCK_CHECK_MS it side-steps for SIDESTEP_MS. */
+export const STUCK_MIN_MOVE = 12;
+export const STUCK_CHECK_MS = 500;
+export const SIDESTEP_MS = 600;
+
+// ── hero bots (M6 part, server-side AI) ──
+/** Retreat to the fountain below this HP fraction; go back to lane at BOT_RESUME_HP. */
+export const BOT_RETREAT_HP = 0.3;
+export const BOT_RESUME_HP = 0.9;
+/** Bots look for targets within their attack range + this. */
+export const BOT_ENGAGE_EXTRA = 350;
+/** Distance kept behind the allied minion front (melee / ranged heroes). */
+export const BOT_FOLLOW_GAP_MELEE = 120;
+export const BOT_FOLLOW_GAP_RANGED = 230;
+/** Extra safety margin outside enemy tower range (px). */
+export const BOT_TOWER_MARGIN = 80;
+/** A tower counts as busy (safe to enter its range) while allied minions in range have HP for this many of its shots. */
+export const BOT_TOWER_TANK_SHOTS = 3;
+/** Bots re-send `attack` like a held mouse button (ms). */
+export const BOT_ATTACK_RESEND_MS = 200;
+/** Min / max time between two cast attempts (reaction time, ms). */
+export const BOT_CAST_DELAY_MS = { min: 350, max: 900 } as const;
+/** Minimum enemy minions around a minion before a bot spends a (non-ult) skill on the wave. */
+export const BOT_WAVE_CLEAR_MIN = 3;

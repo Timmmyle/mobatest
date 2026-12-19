@@ -31,7 +31,7 @@ import { extractFrame, type HeroFrame, type ServerFrame, type StateLike } from '
 import { InterpolationSet, ServerClock } from './interpolation';
 import { DelayLine, lagFromQuery, type LagSettings } from './lag';
 import { LocalPredictor } from './prediction';
-import type { EntityView, GameNet, HeroView, ProjectileView, Snapshot } from './types';
+import type { DevCommands, EntityView, GameNet, HeroView, ProjectileView, Snapshot } from './types';
 
 export interface NetOptions {
   /** Override the server URL (default: serverUrl()). */
@@ -98,6 +98,12 @@ export class NetCore {
       this.grid = map ? buildCollisionGrid(map) : null;
       this.predictor.setGrid(this.grid);
     }
+    // living towers / nexus block movement (prediction must match the server)
+    const obstacles: { x: number; y: number; r: number }[] = [];
+    for (const u of frame.units) {
+      if ((u.kind === 'tower' || u.kind === 'nexus') && !u.dead) obstacles.push({ x: u.x, y: u.y, r: u.radius ?? 0 });
+    }
+    this.predictor.setObstacles(obstacles);
     const alive = new Set<string>();
     for (const h of frame.heroes) {
       if (h.sessionId === this.sessionId) {
@@ -193,6 +199,12 @@ class ColyseusGameNet implements GameNet {
   readonly roomId: string;
   readonly sessionId: string;
   pingMs = 0;
+  /** Dev commands (T3.1); the server ignores them in production. */
+  readonly dev: DevCommands = {
+    teleport: (x: number, y: number) => this.send(C2S.devTeleport, { x, y }),
+    setLevel: (level: number) => this.send(C2S.devSetLevel, { level }),
+    resetCooldowns: () => this.send(C2S.devResetCooldowns, {}),
+  };
   private core: NetCore;
   private outgoing: DelayLine;
   private incoming: DelayLine;
@@ -349,7 +361,8 @@ class ColyseusGameNet implements GameNet {
 export async function joinMatch(options: JoinOptions & NetOptions = {}): Promise<GameNet> {
   const { serverUrl: url, lag, maps, ...join } = options;
   const client = new Client(url ?? serverUrl());
-  const room = await client.joinOrCreate(ROOM_MATCH, join);
+  // Bot matches are private and always fresh; online play shares the public room.
+  const room = join.fillBots ? await client.create(ROOM_MATCH, join) : await client.joinOrCreate(ROOM_MATCH, join);
   const settings = lag ?? lagFromQuery(typeof location !== 'undefined' ? location.search : '');
   return new ColyseusGameNet(room, settings, maps ?? []);
 }

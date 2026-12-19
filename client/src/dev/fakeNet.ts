@@ -1,5 +1,6 @@
-import type { AttackMsg, CastMsg, ServerEvents, SkillSlot, Team, Vec2, MapDef } from '@rift/shared';
-import type { EntityView, GameNet, HeroView, Snapshot } from '../net';
+import { getHero, SKILL_MAX_RANK, type AttackMsg, type CastMsg, type ServerEvents, type SkillAction, type SkillSlot, type Team, type Vec2, type MapDef, type SkillDef, type EffectDef } from '@rift/shared';
+import type { EntityView, GameNet, HeroView, Snapshot, StatusView, ZoneView } from '../net';
+import { cooldownAt } from '../ui/skillText';
 import type { ProjectileLike } from '../render/frameState';
 
 const SPEED = 330; // px/s
@@ -8,7 +9,9 @@ const ATTACK_EVERY_MS = 900;
 const RESPAWN_MS = 6000;
 
 type Listener = (e: never) => void;
-type FakeHero = HeroView & { attackTargetId: string; attackingAt: number };
+type FakeHero = HeroView & { attackTargetId: string; attackingAt: number; castingUntil: number; channelUntil: number; heroId: string };
+type FakeProj = ProjectileLike & { vx: number; vy: number; until: number };
+interface Pending { at: number; run: () => void }
 type FakeEntity = EntityView & { attackingAt?: number };
 
 function blankHero(id: string, defId: string, name: string, team: Team, x: number, y: number, isLocal: boolean): FakeHero {
@@ -16,7 +19,7 @@ function blankHero(id: string, defId: string, name: string, team: Team, x: numbe
     id, kind: 'hero', defId, team, x, y, facing: 0, hp: 600, maxHp: 600, shield: 0, dead: false, statuses: [],
     sessionId: id, name, level: 1, xp: 0, gold: 500, skillPoints: 1,
     skillRanks: [0, 0, 0], cooldownEnds: [0, 0, 0], items: [], kills: 0, deaths: 0, assists: 0,
-    respawnAt: 0, connected: true, isLocal, attackTargetId: '', attackingAt: -1e9,
+    respawnAt: 0, connected: true, isLocal, attackTargetId: '', attackingAt: -1e9, castingUntil: 0, channelUntil: 0, heroId: defId,
   };
 }
 
@@ -42,10 +45,31 @@ export class FakeGameNet implements GameNet {
   private lockedId = '';
   private nextAttackAt = 0;
   private mid: Vec2;
+  /** Static structures + jungle monsters for visual checks (towers, nexus, camps). */
+  private readonly extras: FakeEntity[] = [];
+  private ended: Team | '' = '';
 
-  constructor(map: MapDef) {
+  private readonly fxProjectiles: FakeProj[] = [];
+  private readonly fakeZones: ZoneView[] = [];
+  private readonly pending: Pending[] = [];
+  private nextId = 0;
+  private shieldUntil = 0;
+  /** Same dev hooks the real net will expose in dev builds. */
+  readonly dev = {
+    teleport: (x: number, y: number): void => { this.me.x = x; this.me.y = y; },
+    setLevel: (n: number): void => {
+      this.me.level = n;
+      this.me.skillPoints = Math.max(0, n - this.me.skillRanks.reduce((a, b) => a + b, 0));
+    },
+    resetCooldowns: (): void => { this.me.cooldownEnds = [0, 0, 0]; },
+  };
+
+  constructor(map: MapDef, heroId = 'aldric') {
     const spawn = map.bases.blue.heroSpawns[0] ?? { x: 300, y: 300 };
-    this.me = blankHero('me', 'aldric', 'Player', 'blue', spawn.x, spawn.y, true);
+    this.me = blankHero('me', heroId, getHero(heroId)?.name ?? 'Player', 'blue', spawn.x, spawn.y, true);
+    this.me.level = 3;
+    this.me.skillRanks = [1, 1, 0];
+    this.me.skillPoints = 1;
     const mid = (this.mid = { x: (map.cols * map.tileSize) / 2, y: (map.rows * map.tileSize) / 2 });
     const defs: [string, string, Team][] = [
       ['pyra', 'Pyra', 'blue'], ['elara', 'Elara', 'blue'], ['kael', 'Kael', 'red'], ['nyx', 'Nyx', 'red'], ['grom', 'Grom', 'red'],
@@ -53,18 +77,60 @@ export class FakeGameNet implements GameNet {
     defs.forEach(([defId, name, team], i) => {
       const h = blankHero(`bot${i}`, defId, name, team, mid.x, mid.y, false);
       h.hp = 200 + i * 90;
+      if (i % 2 === 1) h.isBot = true;
       this.bots.push({ h, cx: mid.x + (i - 2) * 120, cy: mid.y + (i % 2) * 150, r: 160 + i * 30, w: 0.5 + i * 0.1, phase: i });
     });
     // Enough minions to stress ~100 entities.
     for (let i = 0; i < 60; i++) {
       const team: Team = i % 2 ? 'red' : 'blue';
       const e: FakeEntity = {
-        id: `m${i}`, kind: 'minion', defId: 'melee', team, x: 0, y: 0, facing: 0,
-        hp: 300, maxHp: 400, shield: 0, dead: false, statuses: [],
+        id: `m${i}`, kind: 'minion', defId: i % 3 === 0 ? 'ranged' : 'melee', team, x: 0, y: 0, facing: 0,
+        hp: i % 4 === 0 ? 40 : 300, maxHp: 400, shield: 0, dead: false, statuses: [],
       };
       this.minions.push({ e, cx: mid.x + ((i % 10) - 5) * 120, cy: mid.y + (Math.floor(i / 10) - 3) * 90, r: 40 + (i % 5) * 10, w: 0.6 + (i % 7) * 0.1 });
     }
+    this.buildExtras(map, spawn);
+    this.me.buffs = [{ id: 'red', endsAt: 1e9 }, { id: 'blue', endsAt: 1e9 }];
+    this.me.xp = 150;
+    (this.me as { xpLevelStart?: number; xpLevelEnd?: number }).xpLevelStart = 100;
+    (this.me as { xpLevelStart?: number; xpLevelEnd?: number }).xpLevelEnd = 260;
     (globalThis as { __fakeNet?: unknown }).__fakeNet = this;
+  }
+
+  private buildExtras(map: MapDef, spawn: Vec2): void {
+    const mk = (e: Partial<EntityView> & Pick<EntityView, 'id' | 'kind' | 'defId' | 'team' | 'x' | 'y' | 'maxHp'>): void => {
+      this.extras.push({ facing: 0, hp: e.maxHp, shield: 0, dead: false, statuses: [], ...e });
+    };
+    const b = map.bases.blue.nexus;
+    const r = map.bases.red.nexus;
+    mk({ id: 'blue-nexus', kind: 'nexus', defId: 'core', team: 'blue', x: b.x, y: b.y, maxHp: 5000, radius: 64 });
+    mk({ id: 'red-nexus', kind: 'nexus', defId: 'core', team: 'red', x: r.x, y: r.y, maxHp: 5000, radius: 64, invulnerable: true });
+    // Enemy towers near the blue spawn: one live (aims at the local hero), one invulnerable, one destroyed.
+    mk({ id: 'fake-t1', kind: 'tower', defId: 'outer', team: 'red', x: spawn.x + 480, y: spawn.y - 330, maxHp: 3000, hp: 2100, radius: 24 });
+    mk({ id: 'fake-t2', kind: 'tower', defId: 'inner', team: 'red', x: spawn.x + 800, y: spawn.y - 100, maxHp: 3500, radius: 24, invulnerable: true });
+    mk({ id: 'fake-t3', kind: 'tower', defId: 'outer', team: 'blue', x: spawn.x + 200, y: spawn.y - 420, maxHp: 3000, hp: 0, dead: true, radius: 24 });
+    // Jungle monsters (ids from JUNGLE_CAMPS).
+    const base = { x: spawn.x + 100, y: spawn.y - 250 };
+    mk({ id: 'fm1', kind: 'monster', defId: 'mon_thu_da_lon', team: 'neutral', x: base.x, y: base.y, maxHp: 420, hp: 300, radius: 30 });
+    mk({ id: 'fm2', kind: 'monster', defId: 'mon_thu_da_nho', team: 'neutral', x: base.x + 70, y: base.y + 10, maxHp: 220, radius: 20 });
+    mk({ id: 'fm3', kind: 'monster', defId: 'mon_quy_nham_thach', team: 'neutral', x: base.x + 200, y: base.y + 60, maxHp: 1000, radius: 40 });
+    mk({ id: 'fm4', kind: 'monster', defId: 'mon_linh_thach_lam', team: 'neutral', x: base.x + 320, y: base.y + 60, maxHp: 900, radius: 40, invulnerable: true });
+    mk({ id: 'fm5', kind: 'boss', defId: 'mon_boss_vet_nut', team: 'neutral', x: base.x + 520, y: base.y + 100, maxHp: 8000, hp: 6000, radius: 70 });
+  }
+
+  /** Dev helper: show the victory / defeat screen. */
+  endGame(winner: Team): void {
+    this.ended = winner;
+    this.emit('gameOver', { winner, durationMs: performance.now() - this.t0 });
+  }
+
+  /** Dev helper: fire level-up, gold and announce events to check the HUD. */
+  demoEvents(): void {
+    this.emit('levelUp', { heroId: 'me', level: this.me.level + 1 });
+    this.emit('gold', { heroId: 'me', amount: 45, reason: 'monster' });
+    this.emit('announce', { kind: 'towerDestroyed', team: 'red', targetId: 'fake-t1' });
+    this.emit('announce', { kind: 'bossSpawned', targetId: 'fm5' });
+    this.emit('announce', { kind: 'buffTaken', team: 'blue', actorId: 'me', targetId: 'red' });
   }
 
   private emit<K extends keyof ServerEvents>(type: K, ev: ServerEvents[K]): void {
@@ -134,6 +200,23 @@ export class FakeGameNet implements GameNet {
     }
   }
 
+  private tickSkills(timeMs: number, dt: number): void {
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      if (this.pending[i]!.at <= timeMs) this.pending.splice(i, 1)[0]!.run();
+    }
+    for (let i = this.fxProjectiles.length - 1; i >= 0; i--) {
+      const p = this.fxProjectiles[i]!;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (timeMs >= p.until) this.fxProjectiles.splice(i, 1);
+    }
+    for (let i = this.fakeZones.length - 1; i >= 0; i--) if (this.fakeZones[i]!.endsAt <= timeMs) this.fakeZones.splice(i, 1);
+    if (this.me.shield > 0 && timeMs > this.shieldUntil) this.me.shield = 0;
+    if (this.me.castingUntil && this.me.castingUntil <= timeMs) this.me.castingUntil = 0;
+    if (this.me.channelUntil && this.me.channelUntil <= timeMs) this.me.channelUntil = 0;
+    for (const b of this.bots) b.h.statuses = b.h.statuses.filter((s) => s.endsAt > timeMs);
+  }
+
   snapshot(): Snapshot {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
@@ -153,22 +236,38 @@ export class FakeGameNet implements GameNet {
     for (const m of this.minions) {
       m.e.x = m.cx + Math.cos(t * m.w) * m.r;
       m.e.y = m.cy + Math.sin(t * m.w) * m.r;
+      m.e.facing = t * m.w + Math.PI / 2;
+      if (Math.floor(t / 1.5 + m.w * 5) !== Math.floor((t - dt) / 1.5 + m.w * 5)) m.e.attackingAt = timeMs;
     }
     this.tickCombat(timeMs, dt);
+    this.tickSkills(timeMs, dt);
     const projectiles: ProjectileLike[] = [0, 1, 2].map((i) => ({
       id: `p${i}`, ownerId: 'bot0', team: 'blue', x: this.mid.x + Math.cos(t * 1.5 + i * 2.1) * 220,
       y: this.mid.y + Math.sin(t * 1.5 + i * 2.1) * 130, angle: t * 1.5 + i * 2.1 + Math.PI / 2, radius: 7, fx: 'orb',
     }));
     return {
       timeMs,
-      phase: 'playing',
-      winner: '',
+      phase: this.ended ? 'ended' : 'playing',
+      winner: this.ended,
       local: this.me,
       heroes: [this.me, ...this.bots.map((b) => b.h)],
-      units: this.minions.map((m) => m.e),
-      zones: [],
-      projectiles,
+      units: [...this.minions.map((m) => m.e), ...this.extras],
+      zones: this.fakeZones,
+      projectiles: [...projectiles, ...this.towerShots(timeMs), ...this.fxProjectiles, ...this.minions.filter((m) => m.e.defId === 'ranged' && !m.e.dead).slice(0, 8).map((m, i) => ({ id: `mp${i}`, ownerId: m.e.id, team: m.e.team, x: m.e.x + Math.cos(t * 2 + i) * 40, y: m.e.y + Math.sin(t * 2 + i) * 20, angle: t * 2 + i, radius: 4, fx: 'minion_ranged' }))],
     } as Snapshot;
+  }
+
+  /** Tower bolt flying from the live enemy tower toward the local hero, and its aim state. */
+  private towerShots(timeMs: number): ProjectileLike[] {
+    const tower = this.extras.find((e) => e.id === 'fake-t1');
+    if (!tower) return [];
+    const near = Math.hypot(this.me.x - tower.x, this.me.y - tower.y) < 700 && !this.me.dead;
+    tower.targetId = near ? 'me' : '';
+    if (!near) return [];
+    const k = (timeMs % 1000) / 1000;
+    const x = tower.x + (this.me.x - tower.x) * k;
+    const y = tower.y + (this.me.y - tower.y) * k;
+    return [{ id: 'tp0', ownerId: tower.id, team: 'red', x, y, angle: Math.atan2(this.me.y - tower.y, this.me.x - tower.x), radius: 10, fx: 'tower' }];
   }
 
   setInput(move: Vec2, aim: Vec2): void {
@@ -193,8 +292,140 @@ export class FakeGameNet implements GameNet {
     }
   }
   stopAttack(): void { this.lockedId = ''; }
-  cast(_msg: CastMsg): void {}
-  levelSkill(_slot: SkillSlot): void {}
+  private now(): number {
+    return performance.now() - this.t0;
+  }
+
+  private fail(slot: SkillSlot, reason: ServerEvents['castFailed']['reason']): void {
+    this.emit('castFailed', { slot, reason });
+  }
+
+  cast(msg: CastMsg): void {
+    const me = this.me;
+    const t = this.now();
+    const i = msg.slot - 1;
+    if (me.dead) return this.fail(msg.slot, 'dead');
+    if ((me.skillRanks[i] ?? 0) <= 0) return this.fail(msg.slot, 'notLearned');
+    if ((me.cooldownEnds[i] ?? 0) > t) return this.fail(msg.slot, 'cooldown');
+    if (me.statuses.some((st) => st.type === 'silence' && st.endsAt > t)) return this.fail(msg.slot, 'silenced');
+    const def = getHero(me.heroId)?.skills[i];
+    const rank = me.skillRanks[i]!;
+    const cds = [...me.cooldownEnds];
+    cds[i] = t + (def ? cooldownAt(def, rank) : 4000);
+    me.cooldownEnds = cds;
+    me.facing = Math.atan2(msg.point.y - me.y, msg.point.x - me.x);
+    this.runSkill(def, rank, msg.point, t);
+  }
+
+  private runSkill(def: SkillDef | undefined, rank: number, aim: Vec2, t: number): void {
+    const me = this.me;
+    const ang = Math.atan2(aim.y - me.y, aim.x - me.x);
+    const dir = { x: Math.cos(ang), y: Math.sin(ang) };
+    const range = def?.castRange ?? 600;
+    const d = Math.min(Math.hypot(aim.x - me.x, aim.y - me.y), range);
+    const point = { x: me.x + dir.x * d, y: me.y + dir.y * d };
+    const actions: readonly SkillAction[] = def?.actions ?? [{ kind: 'projectile', speed: 1200, range: 700, radius: 20, filter: { team: 'enemy' }, onHit: [] }];
+    const skillId = def?.id ?? 'demo';
+    const slot = def?.slot ?? 1;
+    const cast = def?.castTimeMs ?? 0;
+    if (cast > 0) me.castingUntil = t + cast;
+    let at = cast;
+    const sc = (v: number | readonly number[] | undefined, fallback = 0): number =>
+      v === undefined ? fallback : typeof v === 'number' ? v : (v[Math.min(v.length - 1, rank - 1)] ?? fallback);
+    const hit = (x: number, y: number, r: number, effects: readonly EffectDef[] | undefined): void => {
+      for (const e of effects ?? []) {
+        if (e.type !== 'status') continue;
+        for (const b of this.bots) {
+          if (b.h.team === me.team || Math.hypot(b.h.x - x, b.h.y - y) > r + 30) continue;
+          this.addStatus(b.h, { type: e.status, endsAt: this.now() + sc(e.durationMs, 1500) });
+        }
+      }
+    };
+    for (const a of actions) {
+      const when = at;
+      const run = (): void => {
+        const from = { x: me.x, y: me.y };
+        const id = skillId;
+        switch (a.kind) {
+          case 'projectile': {
+            const pid = `fp${this.nextId++}`;
+            this.fxProjectiles.push({ id: pid, ownerId: 'me', team: 'blue', x: from.x, y: from.y, angle: ang, radius: a.radius, fx: id, vx: dir.x * a.speed, vy: dir.y * a.speed, until: this.now() + (a.range / a.speed) * 1000 });
+            this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'projectile', fx: a.fx, from, speed: a.speed });
+            break;
+          }
+          case 'line':
+            this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'line', fx: a.fx, from, to: { x: from.x + dir.x * a.length, y: from.y + dir.y * a.length }, width: a.width });
+            hit(from.x + dir.x * a.length * 0.5, from.y + dir.y * a.length * 0.5, a.length * 0.5, a.onHit);
+            break;
+          case 'circle': {
+            const c = a.at === 'point' ? point : from;
+            this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'circle', fx: a.fx, from: c, to: c, radius: a.radius });
+            hit(c.x, c.y, a.radius, a.onHit);
+            break;
+          }
+          case 'cone':
+            this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'cone', fx: a.fx, from, to: { x: from.x + dir.x * 100, y: from.y + dir.y * 100 }, radius: a.radius, angleDeg: a.angleDeg });
+            hit(from.x + dir.x * a.radius * 0.5, from.y + dir.y * a.radius * 0.5, a.radius * 0.6, a.onHit);
+            break;
+          case 'dash':
+          case 'blink': {
+            const dist = a.kind === 'blink' ? a.distance : (a.distance ?? 300);
+            const sign = a.kind === 'dash' && a.to === 'awayFromAim' ? -1 : 1;
+            const to = { x: from.x + dir.x * Math.min(dist, Math.max(d, 80)) * sign, y: from.y + dir.y * Math.min(dist, Math.max(d, 80)) * sign };
+            this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: a.kind, from, to, durationMs: 260 });
+            me.x = to.x;
+            me.y = to.y;
+            break;
+          }
+          case 'delay':
+            if (a.telegraph) this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'delay', from: point, to: point, radius: a.telegraph.radius, durationMs: a.ms });
+            break;
+          case 'zone': {
+            const shape = a.shape;
+            const dur = sc(a.durationMs, 3000);
+            const base = { id: `fz${this.nextId++}`, ownerId: 'me', team: 'blue' as const, skillId: id, x: point.x, y: point.y, endsAt: this.now() + dur };
+            this.fakeZones.push(
+              shape.type === 'circle'
+                ? { ...base, shape: 'circle', radius: shape.radius, length: 0, width: 0, angle: 0 }
+                : { ...base, shape: 'rect', radius: 0, length: shape.length, width: shape.width, angle: shape.orientation === 'acrossAim' ? ang + Math.PI / 2 : ang },
+            );
+            for (const g of a.groups) hit(point.x, point.y, shape.type === 'circle' ? shape.radius : shape.length / 2, g.whileInside);
+            break;
+          }
+          case 'self':
+            for (const e of a.effects) if (e.type === 'shield') { me.shield = sc(e.amount.base, 80); this.shieldUntil = this.now() + 4000; }
+            this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'self', from, radius: 60 });
+            break;
+          case 'channel':
+            me.channelUntil = this.now() + a.durationMs;
+            break;
+          default:
+            break;
+        }
+        // Shields from shape onCaster / leaps etc. are server business; the fake only shows one for demo.
+      };
+      if (a.kind === 'delay') at += a.ms;
+      if (when <= 0) run();
+      else this.pending.push({ at: t + when, run });
+    }
+    if (def && /khiên|shield/i.test(def.description)) { me.shield = 90; this.shieldUntil = t + 4000; }
+  }
+
+  private addStatus(h: FakeHero, st: StatusView): void {
+    h.statuses = [...h.statuses.filter((x) => x.type !== st.type), st];
+  }
+
+  levelSkill(slot: SkillSlot): void {
+    const me = this.me;
+    const i = slot - 1;
+    const rank = me.skillRanks[i] ?? 0;
+    if (me.skillPoints <= 0 || rank >= SKILL_MAX_RANK[slot]) return;
+    if (slot === 3 && me.level < (rank === 0 ? 4 : 8)) return;
+    const r = [...me.skillRanks];
+    r[i] = rank + 1;
+    me.skillRanks = r;
+    me.skillPoints -= 1;
+  }
   recall(): void {}
   buy(_itemId: string): void {}
   sell(_slot: number): void {}

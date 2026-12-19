@@ -41,13 +41,19 @@ MOBA 2D top-down, pixel art, 3v3 online trên trình duyệt. Tài liệu này l
 | W A S D | Di chuyển (8 hướng) |
 | Chuột | Ngắm hướng |
 | Chuột trái | Đánh thường: click địch → khóa mục tiêu, tự áp sát trong tầm; click chỗ trống → đánh địch gần con trỏ nhất trong bán kính 120px |
-| Giữ chuột trái | Đánh liên tục |
+| Giữ chuột trái | Đánh liên tục, tự đuổi theo mục tiêu |
+| Shift + 1/2/3 (hoặc `!` `@` `#`, Ctrl + 1/2/3) | Nâng bậc chiêu – HUD hiện "Shift+N" khi có điểm |
 | 1 / 2 / 3 | Tung chiêu về phía con trỏ (3 = chiêu cuối) |
-| Ctrl + 1/2/3 | Nâng bậc chiêu |
 | B | Về nhà (kênh 5s, trúng đòn/di chuyển là hủy) |
 | P | Cửa hàng (chỉ khi ở nhà) |
 | Tab | Bảng điểm |
 | Space | Khóa/bỏ khóa camera |
+
+**Luật khóa mục tiêu đánh thường:**
+- Đang **giữ** chuột trái (client gửi lại mỗi 200ms): giữ khóa và tự đuổi theo mục tiêu.
+- **Click một lần**: tự đuổi tới khi vào tầm (tối đa 3s), sau đó đánh tại chỗ khi mục tiêu còn trong tầm.
+- **Đã thả chuột**: mục tiêu ra khỏi tầm đánh là **bỏ khóa ngay** – đi xa là hết bị đánh, quay lại cũng không tự đánh tiếp nếu đối phương không click lại.
+- Đạn đánh thường đã bắn ra vẫn đuổi tới đích. Khiêu khích (taunt) ép khóa bất kể luật trên.
 
 Chế độ tung chiêu (cài đặt): **Quick cast** (mặc định) hoặc **Hold to aim** (giữ hiện chỉ báo, thả để tung).
 Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay nhanh (≥ 900 px/s) vì WASD dễ né.
@@ -104,8 +110,8 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 
 | Đối tượng | HP | Sát thương | Tầm | Ghi chú |
 |---|---|---|---|---|
-| Trụ ngoài | 3000 | 150 (+25%/đòn liên tiếp vào tướng) | 700 | Ưu tiên lính, chuyển sang tướng nếu tướng đó đánh tướng phe trụ |
-| Trụ trong | 3500 | 170 | 700 | Chỉ đánh được khi trụ ngoài cùng đường đã vỡ |
+| Trụ ngoài | 3000 | 150 (+25%/đòn liên tiếp vào tướng) | 550 | Ưu tiên lính, chuyển sang tướng nếu tướng đó đánh tướng phe trụ |
+| Trụ trong | 3500 | 170 | 550 | Chỉ đánh được khi trụ ngoài cùng đường đã vỡ |
 | Nhà chính | 5000 | – | – | Chỉ đánh được khi trụ nhà vỡ |
 | Lính cận | 450 | 12 | 110 | Tốc chạy 300 |
 | Lính xa | 300 | 22 | 500 | Tốc chạy 300 |

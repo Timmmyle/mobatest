@@ -10,6 +10,7 @@
  * reconciliation correction is added as an offset that decays quickly (no visible snap).
  */
 import { INPUT_STEP_MS, stepMove, type CollisionGrid, type Vec2 } from '@rift/shared';
+import { pushOutOfObstacles, type CircleObstacle } from './obstacles';
 
 export interface PendingInput {
   seq: number;
@@ -44,6 +45,13 @@ export class LocalPredictor {
 
   setGrid(grid: CollisionGrid | null): void {
     this.grid = grid;
+  }
+
+  private obstacles: readonly CircleObstacle[] = [];
+
+  /** Living towers / nexus (M4): blocking circles, same rule as the server movement system. */
+  setObstacles(obstacles: readonly CircleObstacle[]): void {
+    this.obstacles = obstacles;
   }
 
   get isInitialized(): boolean {
@@ -128,7 +136,10 @@ export class LocalPredictor {
   }
 
   private step(pos: Vec2, move: Vec2, p: MoverParams): Vec2 {
-    if (this.grid) return stepMove(this.grid, pos, move, p.speed, INPUT_STEP_MS, p.radius);
+    if (this.grid) {
+      const q = stepMove(this.grid, pos, move, p.speed, INPUT_STEP_MS, p.radius);
+      return this.obstacles.length ? pushOutOfObstacles(this.grid, q.x, q.y, p.radius, this.obstacles) : q;
+    }
     const d = (p.speed * INPUT_STEP_MS) / 1000;
     return { x: pos.x + move.x * d, y: pos.y + move.y * d };
   }

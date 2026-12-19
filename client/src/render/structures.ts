@@ -1,18 +1,19 @@
 import Phaser from 'phaser';
-import type { MapDef, Team } from '@rift/shared';
-import { TEAM_COLOR, shade } from './colors';
-import { DEPTH_GROUND, tallDepth } from './depth';
-import type { MapView } from './mapRenderer';
+import { shade } from './colors';
 
-interface BoxSpec {
+export interface BoxSpec {
   /** Footprint width / depth (world px) and height (px above the ground). */
   w: number;
   d: number;
   h: number;
 }
 
-const TOWER: BoxSpec = { w: 40, d: 40, h: 96 };
-const NEXUS: BoxSpec = { w: 144, d: 144, h: 96 };
+export const TOWER: BoxSpec = { w: 40, d: 40, h: 96 };
+export const NEXUS: BoxSpec = { w: 144, d: 144, h: 96 };
+
+export function specOf(kind: 'tower' | 'nexus'): BoxSpec {
+  return kind === 'nexus' ? NEXUS : TOWER;
+}
 
 /** Draws one team-colored box: front face, raised top face, roof mark. Foot (front-bottom edge middle) = (0,0). */
 function drawBox(g: Phaser.GameObjects.Graphics, spec: BoxSpec, team: number, nexus: boolean): void {
@@ -51,39 +52,50 @@ function drawBox(g: Phaser.GameObjects.Graphics, spec: BoxSpec, team: number, ne
   }
 }
 
-/**
- * Static decoration from map data (towers, nexus). No HP yet: real structures arrive in M5.
- * Registers occluder rects in the MapView so the local hero silhouette can show through them.
- */
-export function drawStructures(scene: Phaser.Scene, map: MapDef, view: MapView): void {
-  const place = (team: Team, x: number, y: number, spec: BoxSpec, nexus: boolean) => {
-    const color = TEAM_COLOR[team];
-    const footY = y + spec.d / 2;
-    const shadow = scene.add.graphics().setPosition(x, footY - spec.d / 2).setDepth(DEPTH_GROUND);
-    shadow.fillStyle(0x000000, 0.28);
-    shadow.fillEllipse(spec.w * 0.12, spec.d * 0.15, spec.w * 1.25, spec.d * 1.05);
-    const key = `struct-${team}-${spec.w}-${nexus ? 'n' : 't'}`;
-    const ox = spec.w / 2 + 4;
-    const oy = spec.h + spec.d + 4;
-    if (!scene.textures.exists(key)) {
-      const g = scene.make.graphics({}, false);
-      g.translateCanvas(ox, oy);
-      drawBox(g, spec, color, nexus);
-      g.generateTexture(key, spec.w + 8, spec.h + spec.d + 8);
-      g.destroy();
-    }
-    scene.add.image(x, footY, key).setOrigin(ox / (spec.w + 8), oy / (spec.h + spec.d + 8)).setDepth(tallDepth(footY));
-    view.occluders.push({
-      x0: x - spec.w / 2,
-      x1: x + spec.w / 2,
-      y0: footY - spec.d - spec.h,
-      y1: footY,
-      footY,
-    });
-  };
-  for (const t of map.towers) place(t.team, t.pos.x, t.pos.y, TOWER, false);
-  for (const team of ['blue', 'red'] as const) {
-    const n = map.bases[team].nexus;
-    place(team, n.x, n.y, NEXUS, true);
+/** Collapsed structure: grey rubble heap with a few team-colored shards. Deterministic layout. */
+function drawRubble(g: Phaser.GameObjects.Graphics, spec: BoxSpec, team: number): void {
+  const { w, d } = spec;
+  const n = Math.round(w / 8);
+  g.fillStyle(0x1f2937, 0.55);
+  g.fillEllipse(0, -d / 2, w * 1.05, d * 0.9);
+  for (let i = 0; i < n; i++) {
+    const k = (i * 2654435761) >>> 0;
+    const bw = 8 + (k % 14);
+    const bh = 6 + ((k >>> 5) % 12);
+    const bx = ((k >>> 9) % Math.round(w * 0.9)) - w * 0.45 - bw / 2;
+    const by = -((k >>> 15) % Math.round(d * 0.8)) - bh;
+    g.fillStyle(i % 5 === 0 ? shade(team, 0.5) : shade(0x6b7280, 0.7 + ((k >>> 3) % 4) * 0.12), 1);
+    g.fillRect(bx, by, bw, bh);
+    g.lineStyle(1, 0x000000, 0.7);
+    g.strokeRect(bx, by, bw, bh);
   }
+  // Broken stub.
+  g.fillStyle(0x4b5563, 1);
+  g.fillRect(-w * 0.2, -14, w * 0.4, 14);
+  g.lineStyle(2, 0x000000, 0.8);
+  g.strokeRect(-w * 0.2, -14, w * 0.4, 14);
+}
+
+/**
+ * Baked texture of a structure (cached per kind/team/state). The foot is at (ox, oy) in texture px;
+ * both the standing and the rubble variant share the same canvas size and origin.
+ */
+export function structureTexture(
+  scene: Phaser.Scene, kind: 'tower' | 'nexus', team: number, dead: boolean,
+): { key: string; originX: number; originY: number } {
+  const spec = specOf(kind);
+  const key = `struct-${kind}-${team}-${dead ? 'dead' : 'live'}`;
+  const W = spec.w + 8;
+  const H = spec.h + spec.d + 8;
+  const ox = spec.w / 2 + 4;
+  const oy = spec.h + spec.d + 4;
+  if (!scene.textures.exists(key)) {
+    const g = scene.make.graphics({}, false);
+    g.translateCanvas(ox, oy);
+    if (dead) drawRubble(g, spec, team);
+    else drawBox(g, spec, team, kind === 'nexus');
+    g.generateTexture(key, W, H);
+    g.destroy();
+  }
+  return { key, originX: ox / W, originY: oy / H };
 }

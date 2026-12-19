@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import {
   C2S,
+  HEROES,
   MAX_PLAYERS,
   ROOM_MATCH,
   S2C,
@@ -115,6 +116,23 @@ describe('MatchRoom', () => {
     expect(room.world.map.id).toBe(room.state.mapId);
   });
 
+  // M3 fix: joining without ?hero must still give a hero with skills (user could not learn skills).
+  it('no heroId and no devClass → a real hero from HEROES that can level its skills', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 4 });
+    const a = await colyseus.connectTo(room, { name: 'A' });
+    const b = await colyseus.connectTo(room, { name: 'B', heroId: 'not-a-hero' });
+    await room.waitForNextPatch();
+    const ha = room.state.heroes.get(heroIdOf(a.sessionId))!;
+    const hb = room.state.heroes.get(heroIdOf(b.sessionId))!;
+    expect(HEROES[ha.heroId]).toBeDefined();
+    expect(HEROES[hb.heroId]).toBeDefined();
+    expect(ha.heroId).not.toBe(hb.heroId); // rotation
+    a.send(C2S.levelSkill, { slot: 1 });
+    await room.waitForNextPatch();
+    await room.waitForNextPatch();
+    expect(ha.skillRanks[0]).toBe(1);
+  });
+
   // T2.1: devClass, attack messages, projectiles in state, damage/death/respawn events
   it('marksman kills a fighter through attack messages; events + projectiles are synced', async () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 3 });
@@ -172,5 +190,55 @@ describe('MatchRoom', () => {
     await room.waitForNextTimestep();
     await shooter.leave();
     await victim.leave();
+  });
+
+  // Kage stealth: the enemy team must not receive the stealthed hero's position (StateView, HERO_POS_TAG).
+  it('withholds a stealthed hero position from the enemy team only', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 5 });
+    const kage = await colyseus.connectTo(room, { name: 'K', team: 'blue', heroId: 'kage' });
+    const ally = await colyseus.connectTo(room, { name: 'A', team: 'blue' });
+    const enemy = await colyseus.connectTo(room, { name: 'E', team: 'red' });
+    await room.waitForNextPatch();
+    const id = heroIdOf(kage.sessionId);
+    const sim = room.world.heroes.get(id)!;
+    const patches = async (n: number) => {
+      for (let i = 0; i < n; i++) {
+        await room.waitForNextPatch();
+        await Promise.all([kage, ally, enemy].map((c) => c.waitForNextPatch()));
+      }
+    };
+    await patches(1);
+    const startX = sim.x;
+    expect(enemy.state.heroes.get(id)!.x).toBeCloseTo(startX);
+
+    sim.statuses.push({ type: 'stealth', endsAt: room.world.timeMs + 60_000, sourceId: id, power: 0, key: '' });
+    await patches(2);
+    sim.x = startX + 96; // walks while stealthed
+    await patches(3);
+    const seenByEnemy = enemy.state.heroes.get(id)!;
+    expect(seenByEnemy).toBeDefined(); // still listed (scoreboard), position withheld
+    // the position fields are removed for that client (decoded as undefined)
+    expect(seenByEnemy.x).toBeUndefined();
+    expect(seenByEnemy.y).toBeUndefined();
+    expect([...seenByEnemy.statuses].some((st) => st.type === 'stealth')).toBe(true);
+    expect(ally.state.heroes.get(id)!.x).toBeCloseTo(startX + 96);
+    expect(kage.state.heroes.get(id)!.x).toBeCloseTo(startX + 96);
+
+    // revealed: the enemy gets the current position again
+    sim.statuses = sim.statuses.filter((st) => st.type !== 'stealth');
+    await patches(3);
+    expect(enemy.state.heroes.get(id)!.x).toBeCloseTo(startX + 96);
+
+    // a client joining while Kage is stealthed does not get the position in its first full state
+    sim.statuses.push({ type: 'stealth', endsAt: room.world.timeMs + 60_000, sourceId: id, power: 0, key: '' });
+    await patches(2);
+    sim.x = startX + 144;
+    const late = await colyseus.connectTo(room, { name: 'L', team: 'red' });
+    await room.waitForNextPatch();
+    await late.waitForNextPatch();
+    const lateView = late.state.heroes.get(id)!;
+    expect(lateView).toBeDefined();
+    expect(lateView.x).toBeUndefined();
+    for (const c of [kage, ally, enemy, late]) await c.leave();
   });
 });

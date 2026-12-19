@@ -2,8 +2,8 @@
  * Copies the Colyseus state (decoded schema, mutated in place by the SDK) into plain objects,
  * so frames can be delayed (lag simulation), buffered and interpolated safely.
  */
-import type { StatusType, Team, UnitKind } from '@rift/shared';
-import type { EntityView, HeroView, ProjectileView, Snapshot, StatusView, ZoneView } from './types';
+import { MAX_LEVEL, XP_TABLE, type StatusType, type Team, type UnitKind } from '@rift/shared';
+import type { BuffView, EntityView, HeroView, ProjectileView, Snapshot, StatusView, ZoneView } from './types';
 
 export interface ServerFrame {
   timeMs: number;
@@ -40,6 +40,9 @@ interface UnitLike {
   statuses?: ArrayLike<{ type: string; endsAt: number }>;
   radius?: number;
   attackingAt?: number;
+  invulnerable?: boolean;
+  targetId?: string;
+  buffs?: ArrayLike<{ type: string; endsAt: number }>;
 }
 interface HeroLike extends UnitLike {
   sessionId: string;
@@ -59,6 +62,11 @@ interface HeroLike extends UnitLike {
   connected: boolean;
   moveSpeed?: number;
   attackTargetId?: string;
+  heroId?: string;
+  castingUntil?: number;
+  castingSlot?: number;
+  channelUntil?: number;
+  isBot?: boolean;
 }
 interface ProjectileLike {
   id: string;
@@ -69,6 +77,7 @@ interface ProjectileLike {
   angle: number;
   radius: number;
   fx: string;
+  skillId?: string;
 }
 interface ZoneLike {
   id: string;
@@ -83,6 +92,9 @@ interface ZoneLike {
   width: number;
   angle: number;
   endsAt: number;
+  fx?: string;
+  hidden?: boolean;
+  armed?: boolean;
 }
 export interface StateLike {
   phase: string;
@@ -127,12 +139,27 @@ function unitView(u: UnitLike): EntityView {
     statuses: statuses(u),
     radius: u.radius,
     attackingAt: u.attackingAt ?? 0,
+    invulnerable: !!u.invulnerable,
+    targetId: u.targetId ?? '',
+    buffs: toArray(u.buffs).map((b): BuffView => ({ id: b.type, endsAt: b.endsAt })),
   };
+}
+
+/** XP bar numbers from the cumulative XP and level (XP_TABLE). */
+export function xpProgress(level: number, xp: number): { xpToNext: number; xpLevelStart: number; xpLevelEnd: number } {
+  const lv = Math.min(Math.max(Math.floor(level) || 1, 1), MAX_LEVEL);
+  const start = XP_TABLE[lv - 1] ?? 0;
+  if (lv >= MAX_LEVEL) return { xpToNext: 0, xpLevelStart: start, xpLevelEnd: start };
+  const end = XP_TABLE[lv] ?? start;
+  return { xpToNext: Math.max(0, end - xp), xpLevelStart: start, xpLevelEnd: end };
 }
 
 export function extractFrame(state: StateLike, localSessionId: string): ServerFrame {
   const heroes: HeroFrame[] = [];
   state.heroes?.forEach((h) => {
+    // Position withheld by the server (enemy in stealth; fog from M5): not visible to this client.
+    if (!Number.isFinite(h.x) || !Number.isFinite(h.y)) return;
+    const st = statuses(h);
     heroes.push({
       ...unitView(h),
       kind: 'hero',
@@ -153,7 +180,14 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
       isLocal: h.sessionId === localSessionId,
       moveSpeed: h.moveSpeed,
       attackTargetId: h.attackTargetId ?? '',
+      heroId: h.heroId ?? '',
+      castingUntil: h.castingUntil ?? 0,
+      castingSlot: h.castingSlot ?? 0,
+      channelUntil: h.channelUntil ?? 0,
+      isBot: !!h.isBot,
+      stealthed: st.some((s) => s.type === 'stealth'),
       lastInputSeq: h.lastInputSeq,
+      ...xpProgress(h.level, h.xp),
     });
   });
   const units: EntityView[] = [];
@@ -173,6 +207,9 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
       width: z.width,
       angle: z.angle,
       endsAt: z.endsAt,
+      fx: z.fx ?? '',
+      hidden: !!z.hidden,
+      armed: !!z.armed,
     }),
   );
   const projectiles: ProjectileView[] = [];
@@ -186,6 +223,7 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
       angle: p.angle,
       radius: p.radius,
       fx: p.fx,
+      skillId: p.skillId ?? '',
     }),
   );
   return {

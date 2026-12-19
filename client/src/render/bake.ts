@@ -133,3 +133,63 @@ export function faceTexture(scene: Phaser.Scene): string {
   }
   return key;
 }
+
+/** Small minion body: melee = helmet + shield + sword, ranged = hood + bow. Same layout as bodyTexture (feet bottom-center). */
+export function minionTexture(scene: Phaser.Scene, w: number, h: number, fill: number, team: number, kind: 'melee' | 'ranged'): BodyTex {
+  const key = `minion-${kind}-${Math.round(w)}-${Math.round(h)}-${fill}-${team}`;
+  const W = w + PAD * 2;
+  const H = h + PAD * 2;
+  const ctx = canvasTex(scene, key, W, H);
+  if (ctx) {
+    const x = PAD;
+    const y = PAD;
+    const rad = Math.min(w / 2, h / 3);
+    ctx.fillStyle = css(fill);
+    rr(ctx, x, y, w, h, rad);
+    ctx.fill();
+    ctx.save();
+    rr(ctx, x, y, w, h, rad);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(x, y + h * 0.62, w, h * 0.38);
+    if (kind === 'melee') {
+      ctx.fillStyle = css(shade(fill, 0.55));
+      ctx.fillRect(x, y, w, h * 0.3);
+    } else {
+      ctx.fillStyle = css(shade(fill, 0.7));
+      ctx.fillRect(x, y, w, h * 0.38);
+      ctx.fillStyle = 'rgba(0,0,0,0.45)';
+      ctx.fillRect(x + w * 0.25, y + h * 0.14, w * 0.5, h * 0.2);
+    }
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+    ctx.lineWidth = 1.5;
+    rr(ctx, x + 0.75, y + 0.75, w - 1.5, h - 1.5, rad);
+    ctx.stroke();
+    if (kind === 'melee') {
+      ctx.fillStyle = css(team);
+      ctx.fillRect(x - 3, y + h * 0.4, 6, 8);
+      ctx.strokeStyle = '#000';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x - 2.5, y + h * 0.4 + 0.5, 5, 7);
+      ctx.fillStyle = '#e5e7eb';
+      ctx.fillRect(x + w - 1, y - 1, 2, h * 0.55);
+      ctx.fillStyle = '#92400e';
+      ctx.fillRect(x + w - 3, y + h * 0.55 - 1, 6, 2);
+    } else {
+      ctx.strokeStyle = '#d4a257';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x + w - 1, y + h * 0.5, h * 0.4, -Math.PI / 2, Math.PI / 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#f5f5f4';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + w - 1, y + h * 0.1);
+      ctx.lineTo(x + w - 1, y + h * 0.9);
+      ctx.stroke();
+    }
+    refresh(scene, key);
+  }
+  return { key, w: W, h: H };
+}
