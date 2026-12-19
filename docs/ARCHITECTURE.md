@@ -78,10 +78,18 @@ tools/                  map/, bots/                       (map, tester)
 | `npm test` | `vitest run` toàn repo (`*.test.ts` trong `shared/src`, `server/src`, `server/test`, `client/src`, `tests/unit`, `tests/sim`) |
 | `npm run test:e2e` | Playwright; `webServer` tự bật server + client rồi tắt khi xong |
 | `npm run sim` | bot client qua mạng (`--mode random`, `fight`, `skills`) hoặc `--mode bots`: trận headless trong tiến trình (World + bot server, không mạng), in tiến độ mỗi phút, trụ bị phá, thời gian tick |
-| `npm run build` | `vite build` → `client/dist`; esbuild → `server/dist/index.js` (inline `@rift/*`, external các gói khác) |
-| `npm start` | `node server/dist/index.js`; phục vụ luôn `client/dist` tại `/`. Biến môi trường: `PORT` (mặc định 2567), `CLIENT_DIST` |
+| `npm run build` | `build:client` (`vite build` → `client/dist`) + `build:server` (esbuild → `server/dist/index.js`, inline `@rift/*`, external các gói khác). Shared không có bước build riêng |
+| `npm start` | `node --enable-source-maps server/dist/index.js`; phục vụ luôn `client/dist` tại `/` nếu có. Biến môi trường: `PORT` (mặc định 2567), `HOST` (production mặc định `0.0.0.0`), `NODE_ENV`, `ALLOWED_ORIGINS`, `CLIENT_DIST` |
 
-Client chọn URL server: `VITE_SERVER_URL` nếu có; dev → `http(s)://<hostname>:2567`; production → `location.origin`.
+Client chọn URL server (`client/src/net/connection.ts`, `resolveServerUrl`): `VITE_SERVER_URL` nếu có (trang https tự nâng `ws://`/`http://` lên `wss://`/`https://`); dev → `http(s)://<hostname>:2567`; production không có biến → `location.origin`.
+
+### Triển khai (T6.3) – chi tiết từng bước ở `docs/DEPLOY.md`
+
+- **Client tĩnh trên Vercel** (`vercel.json`): `npm ci` → `npm run build:client` → `client/dist`; biến build `VITE_SERVER_URL=wss://<server>`.
+- **Server trên Render free, Singapore** (`render.yaml`): `npm ci --include=dev && npm run build:server`, `npm start`, health `/health`, `NODE_ENV=production`.
+- **Docker** (`Dockerfile`, node:22-slim, 2 stage): một container phục vụ cả client lẫn server (cùng origin) – cho Fly.io / Oracle / VPS.
+- **CORS** (`server/src/cors.ts`): `ALLOWED_ORIGINS` (phẩy, hỗ trợ `https://*.domain`) áp cho route matchmake của Colyseus (`matchMaker.controller.getCorsHeaders`) và `/health`; trống = cho phép tất cả. Origin bị từ chối không lấy được seat reservation nên cũng không vào được WebSocket.
+- **Server ngủ** (Render free ngủ sau 15 phút): `client/src/net/wakeup.ts` – Menu gọi `/health` một lần để đánh thức sớm; Boot chờ `/health` (thử lại 1→2→4→8 s, tối đa 90 s) và hiện "Server đang khởi động, có thể mất ~1 phút..." trước khi `joinMatch`.
 
 ## 3. Luồng dữ liệu
 
@@ -123,7 +131,7 @@ Nguyên tắc:
 | 11 | `death` | Chết: XP/vàng/assist, `onKill`, `onUnitDeathNearby`, zone `onUnitDeath`, đặt `respawnAt` |
 | 12 | `economy` | Vàng thụ động, hồi sinh, về nhà (recall), suối hồi máu, lên cấp |
 | 13 | `spawners` | Đợt lính, quái rừng, buff, boss, sứ giả |
-| 14 | `vision` | Bụi cỏ + sương mù → tập thực thể mỗi phe thấy |
+| 14 | `vision` | Bụi cỏ + sương mù → tập thực thể mỗi phe thấy (`world.vision`, `sim/systems/vision.ts`, M5). Chỉ để room lọc dữ liệu gửi đi; không đổi logic (trụ, lính, quái, bot vẫn chọn mục tiêu theo tầm) |
 | 15 | `victory` | Nhà chính vỡ → `phase = 'ended'`, `gameOver` |
 | 16 | `sync` | Ghi World → schema, gửi event đã gom |
 
@@ -137,6 +145,8 @@ Sát thương trong một tick được **gom rồi áp ở bước 10**, nên t
 **Đã cài (T4.1, M4 + phần trụ của T5.1)** – thêm vào thứ tự trên: 2 `status` hết hạn cả buff rừng (`timedPassives`) → 3 `stats` cộng `statMods` của buff rừng → 4 `ai` = summon → **trụ** (`systems/structures.ts`: cờ `invulnerable` theo thứ tự bảo vệ + bắn) → **quái rừng** (`systems/jungle.ts`) → … → 6 `movement` (trụ/nhà chính còn sống là vật cản tròn) → … → 10+11 `damage`/death (bỏ qua unit `invulnerable`; ghi cặp tướng-đánh-tướng cho trụ; quái bị đánh → cả bãi nổi giận; thưởng XP/vàng; trụ vỡ → vàng cả đội; nhà chính vỡ → `World.endMatch`) → 12 `economy` (+ vàng thụ động) → 13 `spawners` (bãi quái). Khi `World.phase = 'ended'` thì `step()` không làm gì nữa. Chi tiết: §6.11.
 
 **Đã cài (T5.1 phần lính + T6.1 phần bot)** – thêm: **0 `bots`** (trước bước 1: mỗi bot tướng nghĩ rồi gọi `enqueueInput/Attack/StopAttack/Cast/LevelSkill` như client – bước 1 xử lý như lệnh người chơi) → … → 4 `ai` = summon → **lính** (`systems/minions.ts`, chạy trước trụ vì cả hai đọc `World.heroHits` của bước damage tick trước, trụ xóa nó) → trụ → quái → … → 6 `movement` (thêm: motion knockback/pull của **mọi npc** – lính, quái – trước đây quái bị đẩy lùi sẽ kẹt) → … → 11 death (lính chết → vàng/XP) → 13 `spawners` = bãi quái → **đợt lính**. Chi tiết: §6.12.
+
+**Đã cài (M5: cửa hàng, về nhà, Sứ giả, bảng điểm)** – thêm vào thứ tự trên: 1 `input` xử lý thêm lệnh `buy`/`sell` (cả khi chết) và `recall` (lệnh `attack` hủy về nhà) → 3 `stats` cộng chỉ số đồ + `statMods`/aura của nội tại đồ, kẹp `cdr ≤ MAX_CDR` → 4 `ai` lính chạy cả **Sứ giả** (hết hạn thì biến mất) → 5 `skills` cast thành công hủy về nhà → 10 `damage` hút máu (lifesteal) đánh thường → 11 death: hỗ trợ (sát thương **hoặc khống chế** trong 10s) + vàng hỗ trợ, CS khi kết liễu lính/quái, hạ Boss → sinh Sứ giả → 12 `economy`: vàng thụ động → **về nhà** (`systems/recall.ts`: hủy hoặc hoàn tất) → hồi sinh → suối. Chi tiết: §6.13.
 
 Luật đánh thường (T2.1): tầm tính mép–mép; windup = `HeroDef.basicAttack.windupMs` hoặc 30% chu kỳ (tối đa 60%); WASD trong windup hủy đòn (hoàn bộ đếm); mục tiêu ra xa quá tầm + 100px trong windup cũng hủy; tướng không có HeroDef đánh xa khi tầm ≥ 300; đạn đánh thường đuổi mục tiêu 1200px/s, bỏ qua tường, mục tiêu chết thì đạn tan. Bộ đếm giữ thời điểm bắt đầu lẻ (không làm tròn theo tick) nên tốc đánh dài hạn đúng bằng `attackSpeed`.
 
@@ -423,7 +433,7 @@ Không chiêu nào cần `custom`. Nếu content thấy thiếu khối → ghi v
 - `line`: đoạn dày `width` từ anchor theo `dir`, tường cắt độ dài (tâm). `circle`/`cone`: unit chạm (khoảng cách tâm ≤ bán kính + bán kính unit; nón cộng thêm góc `asin(r/d)`). `maxTargets` giữ unit gần nhất.
 - `dash`: tốc `speed`, tường chặn (đi < 50% bước → dừng), trúng dọc đường mỗi unit 1 lần. `blink aim`: tối đa `distance`, không vượt con trỏ, lùi dần khỏi tường. `blink behindTarget`: sau lưng mục tiêu **theo hướng mặt của mục tiêu** (hợp với `fromBehind`). `leapToTarget`: bay qua tường, bám mục tiêu, chạm (mép–mép ≤ 30px) → `onLand`; tối đa 2.5s.
 - `channel`: tick đầu ngay lúc bắt đầu; chu kỳ `tickMs` hoặc `1000/(tốc đánh × attackSpeedTicks)`; `interruptedBy`: `cc` = stun/airborne/knockback/pull/silence/taunt (root, slow không ngắt), `move` = có phím WASD, `damage` = bị sát thương. `rootSelf` mặc định true.
-- `zone`: tâm = anchor + `offset`·dir; `followCaster` bám caster (có offset thì đặt trước mặt theo hướng mặt hiện tại); rect: `angle` (ZoneState/ZoneView) = **hướng cạnh dài `length`** (`acrossAim` = dir + 90°). Thành viên = hình tròn unit chạm vùng. `onEnter` 1 lần/unit/nhóm (kể cả unit có sẵn lúc tạo); `onTick` mỗi `tickMs` (lần đầu sau `tickMs`); `whileInside` áp lại mỗi tick với thời hạn 2 tick, khóa theo zone → rời vùng mất trong ≤ 1 tick. Bẫy: trơ tới khi unit khớp `trigger.filter` chạm (sau `armMs`), rồi `onEnter` mọi nhóm 1 lần, `consume` → biến mất. `maxActive` bỏ zone cũ nhất cùng khối của caster. `hiddenFromEnemies` → `ZoneState.hidden = true` (client phe địch không vẽ; lọc thật ở server làm cùng sương mù M5). `onUnitDeath`: unit khớp filter chết trong vùng → hiệu ứng với recipient = unit chết.
+- `zone`: tâm = anchor + `offset`·dir; `followCaster` bám caster (có offset thì đặt trước mặt theo hướng mặt hiện tại); rect: `angle` (ZoneState/ZoneView) = **hướng cạnh dài `length`** (`acrossAim` = dir + 90°). Thành viên = hình tròn unit chạm vùng. `onEnter` 1 lần/unit/nhóm (kể cả unit có sẵn lúc tạo); `onTick` mỗi `tickMs` (lần đầu sau `tickMs`); `whileInside` áp lại mỗi tick với thời hạn 2 tick, khóa theo zone → rời vùng mất trong ≤ 1 tick. Bẫy: trơ tới khi unit khớp `trigger.filter` chạm (sau `armMs`), rồi `onEnter` mọi nhóm 1 lần, `consume` → biến mất. `maxActive` bỏ zone cũ nhất cùng khối của caster. `hiddenFromEnemies` → `ZoneState.hidden = true` (M5: server không bao giờ gửi vùng này cho client phe địch). `onUnitDeath`: unit khớp filter chết trong vùng → hiệu ứng với recipient = unit chết.
 - `custom`: `server/src/sim/custom/index.ts` (`customActions`, `customEffects`); id chưa đăng ký → bỏ qua + cảnh báo 1 lần.
 
 **Hiệu ứng** (`skills/effects.ts`): `damage` xếp hàng (áp ở bước 10) nhưng ước lượng sau giảm ngay để `lastDamagePct` dùng được; nhân `onBeforeDamage` của kẻ gây lúc xếp hàng. Bước 10: untargetable bỏ qua → giảm giáp/kháng → khiên (sắp hết hạn trước; `DamageEvent.absorbed`) → máu → `undying` giữ ≥ 1 → `trackDamage` → `onDamaged`. `heal` áp ngay (không quá máu tối đa). `shield` cùng key thay khiên cũ (mặc định key = skill id). `dot` cùng key + cùng caster → làm mới thời hạn, giữ nhịp tick; giá trị tính lại mỗi tick theo unit nhận. `buff` cùng key → làm mới + 1 stack (tới `maxStacks`), mod × stack. `mark` theo (markId, caster); `exclusive` gỡ dấu cùng loại của caster khỏi unit khác; đủ stack → `atMaxStacks` (chạy như nội tại, không gây `onSkillHit`). `summon`: `SummonDef` trong `HeroDef.summons` của chủ; AI `attackNearest` đánh địch gần nhất trong 600px quanh chủ, không có thì theo chủ; hết `durationMs` thì biến mất; đồng bộ qua `MatchState.units` (kind `summon`). Hạ gục bởi summon tính cho chủ.
@@ -451,9 +461,9 @@ Không chiêu nào cần `custom`. Nếu content thấy thiếu khối → ghi v
 **Rừng** (`systems/jungle.ts`): `CampPlacement.campDefId` tra trong `JUNGLE_CAMPS` (`WorldOptions.campDefs` để thay, `{}` = tắt rừng). Quái: kind `monster` (bãi kind `boss` → kind `boss`), team `neutral` (địch của cả hai phe), id `m<n>`, `defId` = `MonsterDef.id`. Vị trí: `CampPlacement.spawns` hoặc con đầu ở tâm, các con sau trên vòng 70px.
 - Sinh ở `firstSpawnMs`; cả bãi chết → sinh lại sau `respawnMs`. Boss sinh → `announce bossSpawned`.
 - Đứng yên tới khi bị đánh. Mọi sát thương vào một con → kẻ gây (unit thật, summon cũng tính) vào danh sách thù của **cả bãi**; mỗi con đánh kẻ gần nhất trong danh sách (cận chiến có windup, `damage.source = 'monster'`). Một con ra xa tâm bãi quá `JUNGLE_LEASH_RANGE`, hoặc danh sách thù không còn ai hợp lệ (chết, tàng hình, untargetable) → **reset**: cả bãi đi về chỗ sinh nhanh hơn 1.5×, `invulnerable`, xóa trạng thái, về tới nơi thì đầy máu.
-- Thưởng: XP + vàng của `MonsterDef` cho người kết liễu (summon → chủ). Bãi sạch: `reward.type = 'buff'` → `PassiveDef` gắn tạm `durationMs` cho người kết liễu (`SimUnit.timedPassives`; hook với `sourceId` = id passive, `statMods` cộng ở bước stats, `cdr` vẫn kẹp `MAX_CDR` lúc tính hồi chiêu), `announce buffTaken`, mất khi chết (TBD: GD không nói chuyển buff cho kẻ hạ); bãi boss → `BOSS_XP_TEAM` cho cả đội + `announce bossKilled`. **Sứ giả (`reward 'herald'`) chưa làm** (cần lính/đường, M5).
+- Thưởng: XP + vàng của `MonsterDef` cho người kết liễu (summon → chủ). Bãi sạch: `reward.type = 'buff'` → `PassiveDef` gắn tạm `durationMs` cho người kết liễu (`SimUnit.timedPassives`; hook với `sourceId` = id passive, `statMods` cộng ở bước stats, `cdr` vẫn kẹp `MAX_CDR` lúc tính hồi chiêu), `announce buffTaken`, mất khi chết (TBD: GD không nói chuyển buff cho kẻ hạ); bãi boss → `BOSS_XP_TEAM` cho cả đội + `announce bossKilled`; `reward 'herald'` → đội hạ Boss nhận 1 Sứ giả (§6.13). Kết liễu quái → +1 CS.
 
-**XP, cấp, vàng** (`systems/progression.ts`): `grantXp` cộng XP (cả khi chết), mỗi cấp lên gọi `World.setLevel(…, { keepXp: true })` → chỉ số cấp mới (giữ số máu đã mất), điểm chiêu = tổng − đã dùng, event `levelUp`. Hạ tướng: `heroKillXp` + `HERO_KILL_GOLD` cho người kết liễu (summon → chủ; trụ/quái kết liễu thì không ai nhận; hỗ trợ không nhận gì – GD chưa nói). Vàng: khởi đầu `START_GOLD`, +`PASSIVE_GOLD_PER_SEC` mỗi giây trận (không gửi event), các khoản khác gửi `gold` chỉ cho chủ (`reason`: hero/tower/monster). `shareXpNear` (chia XP lính trong 1400px) – dùng cho lính từ T5.1 (§6.12).
+**XP, cấp, vàng** (`systems/progression.ts`): `grantXp` cộng XP (cả khi chết), mỗi cấp lên gọi `World.setLevel(…, { keepXp: true })` → chỉ số cấp mới (giữ số máu đã mất), điểm chiêu = tổng − đã dùng, event `levelUp`. Hạ tướng: `heroKillXp` + `HERO_KILL_GOLD` cho người kết liễu (summon → chủ; trụ/quái kết liễu thì không ai nhận); hỗ trợ chia đều 50% `HERO_KILL_GOLD`, không XP (M5, TBD – §6.13). Vàng: khởi đầu `START_GOLD`, +`PASSIVE_GOLD_PER_SEC` mỗi giây trận (không gửi event), các khoản khác gửi `gold` chỉ cho chủ (`reason`: hero/tower/monster). `shareXpNear` (chia XP lính trong 1400px) – dùng cho lính từ T5.1 (§6.12).
 
 ### 6.12 Lính và bot tướng (T5.1 phần lính, T6.1 phần bot)
 
@@ -469,11 +479,30 @@ Không chiêu nào cần `custom`. Nếu content thấy thiếu khối → ghi v
 - **Mục tiêu** (trong tầm đánh + 350): tướng địch vừa đánh mình (3s) / ở gần (tầm + 150) / thấp máu (< 35%) – khi đủ "can đảm" (máu ≥ 45% hoặc địch ít máu hơn) → công trình an toàn trong tầm + 100 → lính máu thấp nhất trong tầm (last hit) hoặc gần nhất → công trình an toàn xa hơn → (máu ≥ 60%) tướng địch bất kỳ trong tầm. Bỏ mục tiêu đứng trong tầm trụ nguy hiểm. Đánh = gửi `attack {targetId}` mỗi 200ms (giữ chuột), WASD = 0 để tự áp sát.
 - **Chiêu** (đọc `SkillDef`, không theo tên tướng – `skillPlan()`): *offensive* = có `filter.team: 'enemy'` ở bất kỳ khối/hiệu ứng nào; *mobility* = khối cấp ngoài `dash` (`awayFromAim` → 'away'), `blink`/`leapToTarget` → 'toward'; tầm = `castRange` (chiêu `self`: bán kính circle/cone/zone đầu tiên). Thứ tự xét 3 → 1 → 2. Offensive: tướng địch trong 95% tầm (ít máu nhất; `unit` → `targetId`); không có tướng thì chiêu 1/2 (không ult) dùng vào lính khi ≥ 3 lính địch quanh mục tiêu trong 250px và máu > 50%. Không offensive (buff/khiên/lướt tới): dùng khi tướng địch trong tầm đánh + 250. 'away': chỉ dùng để chạy. Giữa hai lần thử cast: 350–900ms (RNG).
 - **Nâng chiêu**: có điểm → ult nếu `canLevelSkill`, không thì chiêu 1/2 bậc thấp hơn (hòa → 1).
-- **Rút lui**: máu < 30% → bỏ đánh, đi bộ về suối (theo đường), có tướng địch trong 450px thì dùng chiêu 'away' (point = địch) hoặc chiêu lướt tới không offensive (point = hướng về nhà); trong 60% bán kính suối thì đứng hồi; ≥ 90% → quay lại đường. Chết → hồi sinh → đi lại (chế độ 'lane'). Chưa có về nhà (B) – sẽ dùng khi M5 cài recall.
+- **Rút lui**: máu < 30% → bỏ đánh; không có tướng địch (thấy được) trong 1000px (`BOT_RECALL_SAFE_RADIUS`, mép–mép) và 1.5s không bị sát thương (`BOT_RECALL_QUIET_MS`) → **về nhà (B)**, đứng yên trong lúc kênh; địch xuất hiện → đi bộ (WASD hủy kênh). Không thì đi bộ về suối (theo đường), có tướng địch trong 450px thì dùng chiêu 'away' (point = địch) hoặc chiêu lướt tới không offensive (point = hướng về nhà); trong 60% bán kính suối thì đứng hồi; ≥ 90% → quay lại đường. Chết → hồi sinh → đi lại (chế độ 'lane').
+- **Mua đồ** (M5): trong vùng cửa hàng hoặc đang chết, mỗi 500ms (`BOT_SHOP_INTERVAL_MS`): danh sách = món có hệ của tướng trong `ITEM_CLASSES`, giày (món có `moveSpeed`) trước rồi rẻ trước, không mua trùng món; còn ô → mua món đầu danh sách nếu đủ vàng; đủ 3 ô → bán món rẻ nhất (không phải giày) để mua món đắt ≥ 1.5× (`BOT_UPGRADE_RATIO`) nếu vàng + tiền bán đủ. `HeroBot.stats` thêm `recalls`, `buys`, `sells`.
 - **Room** (`MatchRoom`): `JoinOptions.fillBots: true` → giữ 3v3 (bot lấp mọi chỗ trống); `bots: N` → tối đa N bot (giới hạn bởi chỗ trống). Đọc ở `onCreate` **và** mỗi `onJoin` (phòng đã có thể được yêu cầu thêm bot, không giảm). Người thật vào phòng đủ 6 → thay một bot (ưu tiên phe người đó chọn), người thật rời → bot lấp lại (khi đang bật). Bot: id `bot_<n>`, tên `Bot <HeroDef.name>`, `HeroState.isBot = true`, `sessionId = ''`, tướng lấy luân phiên trong `HEROES` (id sắp xếp) tránh trùng trong đội. Client: `?bots` / `?bots=1` / `?bots=fill` → `fillBots`, `?bots=N` (N ≥ 2) → `bots: N` (`client/src/scenes/BootScene.ts`).
 - **Headless**: `npm run sim -- --mode bots --bots 6 --seconds 600 [--seed N]`.
 - **Nhịp trận (ghi chú cân bằng)**: với số liệu lính/trụ hiện tại (GD §5), 3v3 bot cân nhau thường giằng co ở giữa đường 10–25 phút mà chưa phá trụ; một bên áp đảo (3 bot vs phe trống) phá trụ ngoài ở phút ~5–7, nhà chính ~13. Lính một mình (không ai cản) phá trụ ngoài sau ~7 phút.
 - **Hiệu năng**: `perf.test.ts` – 6 bot + 40–57 lính + trụ + rừng: trung bình ~0.5ms/tick, p95 < 1ms.
+
+### 6.13 Cửa hàng, về nhà, Sứ giả, bảng điểm (M5)
+
+**Cửa hàng** (`systems/shop.ts`). `buy {itemId}` / `sell {slot}` kiểm dạng lúc nhận (`World.enqueueBuy/enqueueSell`), áp ở bước 1 theo thứ tự hàng đợi (kể cả khi chết). Đồ lấy từ `ITEMS` (`getItem`). `SimHero.items`: `ITEM_SLOTS` ô, `''` = trống; mua vào ô trống đầu tiên, bán để trống ô đó (không dồn).
+- Vùng mua: trong `SHOP_RADIUS` quanh **nhà chính** phe mình (GD §4) **hoặc** trong suối (`FOUNTAIN_RADIUS`); **đang chết thì mua/bán ở đâu cũng được** (kiểu LoL, TBD).
+- Từ chối (`ShopEvent.reason`): `unknownItem`, `range`, `duplicate` (đã có món đó và món đó có nội tại – nội tại không cộng dồn; món không nội tại mua trùng được), `slots`, `gold`; bán: `emptySlot`. Bán hoàn `floor(cost × SELL_REFUND_RATIO)` (event `gold reason 'sell'`). Mỗi yêu cầu → event `shop` chỉ gửi người mua (`ok`, `itemId`, `slot`, `gold` sau khi mua).
+- Chỉ số: `ItemDef.stats` cộng **phẳng** ở bước 3 cùng buff (`(gốc + Σflat) × (1 + Σpct)`), riêng `attackSpeed` của đồ là **% tốc đánh gốc** (mô tả đồ ghi "+35% tốc đánh"; quyết định của engine). `passive.statMods` (vd. Trượng Tinh Vân +15% AP) đi chung pipeline `statMods` của nội tại tướng → pct sau flat. `passive.auras` gom cùng aura tướng. `cdr` của tướng bị kẹp ở `MAX_CDR` (cả đồ + buff xanh). Máu tối đa tăng → máu hiện tại tăng theo.
+- Nội tại: hook của `passive.hooks` thêm vào `SimUnit.hooks` khi mua (`sourceId = 'item:<id>'`, bậc 1), gỡ khi bán. Cung Bão Tốc (`onBasicHit` → `damage` magic 25) gây sát thương thật (nguồn `passive`, không kích lại `onBasicHit`); Khiên Thành Trì (`onDamaged` + `casterHpBelowPct` + `cooldownMs`) – cùng `key` thì thay khiên cũ.
+- **Hút máu** (`Stats.lifesteal`, nay mới cài): đòn đánh thường hồi `sát thương sau giảm × lifesteal`, áp sau vòng sát thương (như đặc tính Đấu sĩ).
+
+**Về nhà** (`systems/recall.ts`). Lệnh `recall` (bước 1): bắt đầu nếu còn sống, chưa về nhà, không bị khống chế (stun/airborne/knockback/pull/silence/taunt), không đang cast/kênh/lướt; bỏ khóa đánh thường. `SimHero.recall = { startedAt, endsAt = startedAt + RECALL_MS }`. Hủy (bước 12, trước khi hoàn tất) khi: bấm WASD (`pressedMove`), bị sát thương (kể cả khiên đỡ hết), bắt đầu đánh thường (windup), dùng chiêu (cast thành công hủy ngay ở `cast.ts`), lệnh `attack`, bị motion (lướt/hất), bị khống chế, chết. Tick có `now + TICK_MS ≥ endsAt` → dịch chuyển về điểm sinh ở suối (`spawnPoint`), hủy motion/khóa mục tiêu. Đồng bộ `HeroState.recallStartAt/recallEndsAt` (0/0 = không về nhà) để vẽ thanh kênh; client tự snap vị trí (> `SNAP_DISTANCE`).
+
+**Sứ giả Vết Nứt** (`minions.ts` `spawnHerald`, gọi từ `jungle.ts` khi bãi boss có `reward 'herald'` bị tướng (hoặc summon của tướng) hạ). Đội hạ Boss nhận 1 Sứ giả: kind `herald`, `defId 'herald'`, chỉ số `heraldStats`, bán kính 30, cận chiến windup 350ms; sinh ở `minionSpawn` của đường được chọn, `announce heraldSpawned` (`team`, `targetId` = id Sứ giả).
+- **Chọn đường** (GD nói "đẩy đường giữa hai lane"; map chỉ có 2 đường): đường có **ít trụ địch còn sống nhất** (dễ đẩy nhất); hòa → RNG của trận. Quyết định engine, TBD.
+- **AI**: dùng AI lính (đi waypoint, trượt tường, lách khi kẹt) nhưng mục tiêu ưu tiên **công trình** (không `invulnerable`) → lính/summon/sứ giả → tướng, trong `MINION_AGGRO_RANGE`; giữ mục tiêu là công trình/unit tới khi mất; không theo "gọi trợ giúp". Đòn vào trụ/nhà chính × `HERALD_STRUCTURE_DAMAGE_MULT` = 2 (TBD; không có thì Sứ giả một mình không kịp phá trụ trong 60s).
+- Trụ và lính coi Sứ giả như lính (unit không phải tướng). Hết `durationMs` (`HERALD_DURATION_MS`) → biến mất (không event `death`). Bị hạ: không vàng/XP/CS (TBD).
+
+**Bảng điểm**: `HeroState` có `kills`, `deaths`, `assists`, `cs` (mới), `items`, `level`, `gold`. **Hỗ trợ** = tướng địch (summon → chủ) đã gây sát thương **hoặc khống chế** (status trong `CC_STATUSES`, gồm cả slow theo GD §4) lên nạn nhân trong `ASSIST_WINDOW_MS` = 10s trước khi chết, trừ người kết liễu (TBD). Hỗ trợ nhận `ASSIST_GOLD_SHARE` = 50% `HERO_KILL_GOLD` chia đều (làm tròn), không XP (TBD). **CS** = lính địch do tướng kết liễu (lính bị trụ/lính kết liễu không tính) + quái rừng/boss do tướng kết liễu (summon → chủ). **Vàng**: gửi vàng của mọi tướng cho mọi client (đơn giản; LoL cũng hiện vàng đội địch qua đồ) – có thể giấu sau.
 
 ## 7. Protocol (`shared/src/protocol.ts`)
 
@@ -491,7 +520,7 @@ Client → server (`room.send(C2S.x, payload)`):
 
 Dev (T3.1, server bỏ qua khi `NODE_ENV=production`): `devTeleport {x,y}`, `devSetLevel {level}`, `devResetCooldowns {}`.
 
-Server → client (`room.onMessage(S2C.x, cb)`): `damage`, `heal`, `death`, `respawn`, `levelUp`, `gold` (chỉ chủ), `castFx`, `castFailed` (chỉ người cast), `announce`, `gameOver`. Payload xem file.
+Server → client (`room.onMessage(S2C.x, cb)`): `damage`, `heal`, `death`, `respawn`, `levelUp`, `gold` (chỉ chủ), `castFx`, `castFailed` (chỉ người cast), `announce`, `gameOver`, `shop` (M5, chỉ người mua: `ShopEvent { heroId, action: 'buy'|'sell', ok, itemId, slot, gold, reason? }`). `AnnounceEvent.kind` thêm `heraldSpawned` (M5). Payload xem file.
 
 `joinOrCreate(ROOM_MATCH, JoinOptions)` với `JoinOptions = { name?, heroId?, team?, devClass?, bots?, fillBots? }` (`bots`/`fillBots`: T6.1, §6.12). `devClass` (T2.1): hệ dùng khi `heroId` chưa có HeroDef (mặc định fighter); khi đó `defId = 'dev-<class>'`.
 
@@ -504,11 +533,32 @@ Dùng `schema({...}, 'Name')` + `t.*` của `@colyseus/schema` 5 (không decorat
 - `HeroState` = các trường của UnitState (dựng từ `unitFields(HERO_POS_TAG)`, không dùng `extend` vì trường kế thừa không gắn view tag được) + sessionId, name, level, xp, gold, skillPoints, skillRanks[], cooldownEnds[], items[], kills, deaths, assists, respawnAt, lastInputSeq, connected, isBot.
 - `ZoneState`: hình vùng chiêu tồn tại lâu.
 
+M5: `HeroState.cs`, `recallStartAt`, `recallEndsAt` (cuối schema); `HeroState.items` nay được đồng bộ thật (`ITEM_SLOTS` phần tử, `''` = trống). `MatchState.units` chứa Sứ giả (kind `herald`, `defId 'herald'`, có `targetId`, `attackingAt`; bị xóa khi chết/hết hạn).
+
 T5.1/T6.1: `MatchState.units` chứa lính (kind `minion`, `defId` `melee`|`ranged`, team, `targetId`, `attackingAt`; bị xóa khi chết); đạn lính xa trong `projectiles` với `fx = 'minion_ranged'`; `HeroState.isBot` nay được đặt (bot server).
 
 T4.1 thêm: `UnitState.invulnerable`, `UnitState.targetId` (mục tiêu của trụ/quái), `UnitState.buffs: StatusState[]` (buff rừng: `type` = `'red' | 'blue'`, `endsAt`). `HeroState.xp`, `gold` nay được đồng bộ thật. `MatchState.units` chứa cả trụ (kind `tower`, `defId` = tier), nhà chính (kind `nexus`), quái (kind `monster`/`boss`, team `neutral`); trụ vỡ vẫn ở lại với `dead = true`, quái chết thì bị xóa. `MatchState.phase`/`winner` đổi khi nhà chính vỡ.
 
-**Lọc theo client (StateView)**: `HeroState.x`, `y`, `facing` gắn `.view(HERO_POS_TAG)` (= 1). Mỗi client có `client.view = new StateView()` (đặt trong `onJoin`); `MatchRoom.syncViews()` chạy mỗi tick trước `broadcastPatch()`: client thấy vị trí mọi tướng phe mình, tướng địch chỉ khi **không** có status `stealth` → `view.add(hero, HERO_POS_TAG)` / `view.remove(hero, HERO_POS_TAG)`. Tướng địch đang ẩn vẫn ở trong `state.heroes` (tên, máu, K/D/A, statuses có `stealth`) nhưng phía client 3 trường vị trí bị xóa (decode thành `undefined`); client vào sau khi đang ẩn cũng không nhận vị trí ở bản full state. Unit khác (lính, quái, trụ) chưa gắn tag. M5 (sương mù) mở rộng luật ở `syncViews` và gắn tag cho unit; cũng nên chuyển `ZoneState.hidden` sang cách lọc này. Sự kiện (`castFx`, `damage`…) vẫn broadcast cho mọi client – hiện không lộ vị trí người ẩn vì đánh/tung chiêu làm mất ẩn trước.
+**Sương mù, bụi cỏ, ẩn thân (M5) – lọc ở server theo client (StateView)**. Mỗi client có `client.view = new StateView()` (đặt trong `onJoin`, giữ nguyên khi kết nối lại). Mỗi tick `World.step()` chạy system 14 `vision` (tính `world.vision.visible[team]` = id thực thể địch/trung lập phe đó thấy), rồi `MatchRoom.syncViews()` (trước `broadcastPatch()`) so với tập `seen` của từng client và `view.add/remove` phần thay đổi.
+
+Luật tầm nhìn (`sim/systems/vision.ts`):
+- Nguồn nhìn của một phe: tướng còn sống (`VISION_RADIUS.hero` 1200; status `nearsight` hạ xuống `power`), lính / Sứ giả / summon (`VISION_RADIUS.minion` 800), trụ + nhà chính còn sống (`VISION_RADIUS.tower` 1000), suối của phe (coi như trụ, 1000). Tường **không** chặn tầm nhìn (chỉ bán kính).
+- Đơn vị phe mình: luôn thấy. Trụ / nhà chính địch (cả khi đã vỡ): **luôn thấy**, kể cả máu (công trình, kiểu LoL).
+- Địch có status `stealth`: không bao giờ thấy (game chưa có "chân thị").
+- Đứng trong bụi B (bụi = vùng ô `"` nối 4 hướng): phe kia chỉ thấy khi có đơn vị của phe đó đứng trong **cùng bụi B**, hoặc cách ≤ `BUSH_REVEAL_RANGE` (100px, tâm–tâm), hoặc đơn vị trong bụi vừa gây sát thương (đánh thường / chiêu, không tính dot) trong `BUSH_ATTACK_REVEAL_MS` (1s) – khi đó chỉ còn luật bán kính.
+- Còn lại: thấy khi nằm trong bán kính của ít nhất một nguồn nhìn. Quái rừng trung lập theo cùng luật; **không** gửi riêng thông tin "bãi còn sống" (client chỉ biết quái khi thấy; thông báo `buffTaken`/`bossKilled` vẫn toàn cục).
+- Cách tính: O(mục tiêu × nguồn) có thoát sớm (≈100 unit × ≈40 nguồn mỗi phe), không cần lưới: đo ~16–32 µs/tick cho cả hai phe.
+
+Áp vào state:
+- `MatchState.units`, `zones`, `projectiles` là collection gắn `.view()` (lọc **theo từng phần tử**): client chỉ nhận phần tử view đang giữ; ra khỏi tầm nhìn → client nhận lệnh xóa phần tử, vào lại → nhận lại toàn bộ giá trị hiện tại. Units: phe mình + trụ/nhà chính (luôn) + địch/quái phe mình thấy. Projectiles: phe mình luôn, còn lại khi điểm đạn nằm trong tầm nhìn (luật bụi áp cho điểm). Zones: phe mình luôn, của địch khi vùng chạm tầm nhìn (bán kính nguồn + bán kính vùng), `hiddenFromEnemies` (bẫy) **không bao giờ** gửi cho địch (`ZoneState.hidden` vẫn giữ để client vẽ bẫy của mình).
+- `state.heroes` luôn có đủ mọi tướng (bảng điểm: tên, cấp, K/D/A, cs, đồ, dead, respawnAt, isBot, connected). Các trường "chỉ khi thấy" gắn `.view(HERO_POS_TAG)` (= 1): `x`, `y`, `facing`, `hp`, `shield`, `attackTargetId`, `castingUntil`, `castingSlot`, `channelUntil`, `recallStartAt`, `recallEndsAt` → tướng địch không thấy được thì các trường này decode thành `undefined` ở client. `maxHp`, `statuses`, `buffs` không gắn tag.
+- Client vào sau / kết nối lại nhận full state đã lọc theo view của nó.
+
+**Sự kiện theo phe** (`MatchRoom.sendEvents` / `eventVisibleTo`): `onlyTo` → chỉ client đó (gold, shop, castFailed). `damage` / `heal`: chỉ phe thấy **mục tiêu** (unit đã biến mất trong tick → tập thấy của tick trước, rồi điểm `x,y`). `death`: tướng / trụ / nhà chính → mọi client (bảng tin hạ gục, không có vị trí); lính, quái, Sứ giả, summon → phe thấy nó ở tick này hoặc tick trước. `castFx`: phe thấy người tung, hoặc (người tung không ẩn thân) thấy điểm `from` (ví dụ bẫy kích hoạt trong tầm nhìn). `respawn` (ở suối), `levelUp`, `announce`, `gameOver`: mọi client. Thấy được cả hai phe → `broadcast` một lần; không thì gửi từng client đúng phe.
+
+**Kết nối lại (T6.1, GAME_DESIGN §7)**: `onDrop` (rớt mạng, không phải `leave()` chủ động) → `allowReconnection(client, RECONNECT_HOLD_MS/1000)`; trong lúc chờ tướng **do bot server tạm điều khiển** (`world.addBot`, `HeroState.connected = false`, `isBot` vẫn false; không tính là bot khi cân 3v3). `onReconnect` (cùng sessionId → đúng tướng, đúng phe, giữ vàng/đồ/cấp) → `world.releaseBot` (xóa lệnh bot đang chờ, đứng yên tới input kế tiếp), `connected = true`, view cũ được Colyseus chuyển sang client mới. Bot tạm dùng tiếp dãy `seq` input của tướng; client (`NetCore`) thấy `lastInputSeq` > seq của mình thì nhảy lên trên đó và reset dự đoán. Hết hạn hoặc `leave()` chủ động → `onLeave` → bot thay hẳn (`isBot = true`, `sessionId = `, giữ nguyên tướng, vàng, đồ; `botTarget` +1 để phòng không có bot cũng giữ bot này). Người mới vào phòng đầy vẫn lấy chỗ của bot như cũ. `MatchRoom.reconnectHoldMs` (static) chỉ để test rút ngắn; client không đổi được.
+
+Đo (máy dev, `server/test/fogRoom.test.ts`): 6 client 3v3 + 77 unit: step 0.56 ms, `syncViews` 0.10 ms, mã hóa + gửi patch 0.62 ms (≈0.10 ms/client), cả `update()` 1.28 ms/tick. `MatchRoom.lastSyncViewsMs`, `lastUpdateMs`, `World.lastVisionMs` để theo dõi.
 
 Engine thêm trường ở **cuối** schema. (T3.1: đạn chiêu **có** trong `MatchState.projectiles`, `castFx` kind `projectile` vẫn gửi kèm `speed`, `from`, `to`.)
 
@@ -537,8 +587,11 @@ interface Snapshot {
   local: HeroView | null; heroes: readonly HeroView[]; units: readonly EntityView[]; zones: readonly ZoneView[];
 }
 ```
-Kage (ẩn thân): `HeroView.stealthed?` (= statuses có `stealth`). `frame.ts` bỏ khỏi `heroes` mọi tướng mà server không gửi vị trí (x/y không hữu hạn: địch đang ẩn, sau này sương mù) → `Snapshot.heroes` chỉ chứa tướng client được thấy; tướng ẩn còn trong snapshot luôn là mình/đồng đội → vẽ mờ. Buffer nội suy của tướng bị ẩn bị xóa nên lúc lộ diện không trượt từ chỗ cũ.
+Kage (ẩn thân): `HeroView.stealthed?` (= statuses có `stealth`). `frame.ts` bỏ khỏi `heroes` mọi tướng mà server không gửi vị trí (x/y không hữu hạn: địch trong sương mù / bụi / ẩn thân) → `Snapshot.heroes` chỉ chứa tướng client được thấy; tướng ẩn còn trong snapshot luôn là mình/đồng đội → vẽ mờ. Buffer nội suy của tướng bị ẩn bị xóa nên lúc lộ diện không trượt từ chỗ cũ.
+M5 sương mù: `Snapshot.units`, `projectiles`, `zones` cũng chỉ chứa thứ phe mình thấy – lính, quái, Sứ giả, summon, đạn, vùng chiêu của địch **xuất hiện / biến mất** khi vào / ra tầm nhìn (renderer phải chịu được, giống tướng); trụ/nhà chính địch luôn có. `Snapshot.roster?: RosterEntry[]` = mọi tướng của trận (cả địch đang bị che: id, sessionId, name, team, heroId, level, K/D/A, cs, items, dead, respawnAt, isBot, connected, isLocal, `visible`) cho bảng điểm (Tab) và tên trong bảng tin hạ gục – đừng lấy tên từ `heroes` nữa. Sự kiện của thứ mình không thấy không được gửi (ví dụ không có số sát thương / castFx của địch trong sương mù).
+T6.1 kết nối lại: `type ConnState = connected | reconnecting | closed`, `GameNet.connection?` (trạng thái hiện tại) + `onConnectionChange`. Rớt mạng → `reconnecting` (SDK tự thử lại bằng reconnection token ~65s, khớp giữ chỗ 60s của server) → `connected` khi vào lại (đúng tướng, đúng phe) hoặc `closed`. Server khởi động lại / phòng không còn → server trả `FAILED_TO_RECONNECT` → `closed` ngay; server tắt êm (`SERVER_SHUTDOWN`) → `closed`. Không nhận state > `STALL_MS` (6s) khi đang `playing` → net/ tự đóng socket (không đồng ý rời) để thử nối lại (bắt trường hợp socket chết mà không báo). UI: `reconnecting` → "Đang kết nối lại…", `closed` → "Mất kết nối" + nút về menu. `HeroView.connected` / `RosterEntry.connected = false` khi đồng đội đang rớt mạng (bot tạm chơi).
 T6.1: `HeroView.isBot?` (từ `HeroState.isBot`).
+M5: `HeroView.cs?`, `recallStartAt?`, `recallEndsAt?` (thanh kênh về nhà = `(timeMs − start) / (end − start)` khi `end > 0`); `GameNet.recall()/buy(itemId)/sell(slot)` gửi `recall`/`buy`/`sell`; kết quả mua qua `on('shop', …)`.
 T4.1: `EntityView.invulnerable?`, `targetId?`, `buffs?: BuffView[]` (`{ id, endsAt }`); `HeroView.xpToNext?`, `xpLevelStart?`, `xpLevelEnd?` (tính ở `frame.ts` từ `XP_TABLE`). Dự đoán di chuyển tính cả vật cản tròn trụ/nhà chính.
 T3.1: `HeroView.heroId?`, `castingUntil?`, `castingSlot?`, `channelUntil?`; `ZoneView.fx?`, `hidden?`, `armed?`; `ProjectileView.skillId?`; `GameNet.dev?: DevCommands`.
 `EntityView`/`HeroView`/`ZoneView`/`ProjectileView` là object thuần trùng tên trường với schema (xem file). `Snapshot.projectiles` nội suy trễ 100ms như unit; đạn đã bị xóa khỏi state vẫn được vẽ tới khi thời điểm vẽ vượt mẫu cuối. Tướng mình đứng yên và đang khóa mục tiêu → `facing` hướng về mục tiêu. Prediction bỏ qua tự đi tới mục tiêu và đẩy mềm; reconciliation làm mờ phần lệch. Scene vẽ theo `Snapshot`, không giữ tham chiếu qua frame.
@@ -550,6 +603,7 @@ T3.1: `HeroView.heroId?`, `castingUntil?`, `castingSlot?`, `channelUntil?`; `Zon
 | `SELL_REFUND_RATIO` | 0.5 | bán đồ |
 | `MAX_CDR` | 0.4 | trần giảm hồi chiêu |
 | `FOUNTAIN_HEAL_PCT_PER_SEC` | 10% máu tối đa/giây | suối |
+| `FOUNTAIN_RADIUS` | 350px quanh `BaseDef.fountain` | suối hồi máu + vùng mua đồ (`shared/src/constants.ts`, T6.3 chuyển từ `tuning.ts`) |
 | `TOWER_STATS.*.attackSpeed` | 1 phát/giây | trụ |
 | `TOWER_STATS.nexus` | như trụ trong (3500/170/700) | trụ nhà |
 | `MINION_STATS.*.attackSpeed` | 1 | lính |
@@ -559,12 +613,29 @@ T3.1: `HeroView.heroId?`, `castingUntil?`, `castingSlot?`, `channelUntil?`; `Zon
 | Giáp/kháng phép trụ, nhà chính | 40 / 40 | `server/src/sim/tuning.ts` (T4.1) |
 | Trụ nhà đánh được khi | ít nhất 1 trụ trong của phe đó vỡ | `structures.ts` (T4.1) |
 | Buff rừng khi chết | mất, không chuyển cho kẻ hạ | `status.ts` (T4.1) |
-| Hỗ trợ hạ tướng | không nhận XP/vàng | `progression.ts` (T4.1) |
+| Hỗ trợ hạ tướng | sát thương hoặc khống chế trong 10s; chia đều 50% vàng hạ tướng, không XP | `damage.ts`, `tuning.ts` (M5) |
+| Mua đồ khi chết | được, ở bất kỳ đâu | `shop.ts` (M5) |
+| Vùng cửa hàng | `SHOP_RADIUS` quanh nhà chính **hoặc** trong suối | `shop.ts` (M5) |
+| `ItemDef.stats.attackSpeed` | % tốc đánh gốc (không phải số đòn/giây phẳng) | `stats.ts` (M5) |
+| Sứ giả: đường | ít trụ địch còn sống nhất, hòa → RNG | `minions.ts` (M5) |
+| Sứ giả: sát thương lên công trình | × 2 | `tuning.ts` (M5) |
+| Hạ Sứ giả | không vàng/XP/CS | `minions.ts` (M5) |
+| Bot về nhà | máu < 30%, không có tướng địch trong 1000px, 1.5s không bị đánh | `tuning.ts` (M5) |
 | Tầm phát hiện / giữ mục tiêu của lính | 700 / 850px | `tuning.ts` (T5.1) |
 | Lính trợ giúp tướng phe mình | 700px quanh lính, 2s | `tuning.ts` (T5.1) |
 | Windup lính cận / xa, tốc đạn lính xa | 250 / 300ms, 900px/s | `tuning.ts` (T5.1) |
 | Vàng lính bị trụ/lính kết liễu | không ai nhận (XP vẫn chia) | `minions.ts` (T5.1) |
 | Bot: rút lui / quay lại | < 30% / ≥ 90% máu | `tuning.ts` (T6.1) |
+| Tường chặn tầm nhìn | không (chỉ bán kính) | `vision.ts` (M5) |
+| Nguồn nhìn của summon, Sứ giả / suối | như lính (800) / như trụ (1000) | `vision.ts` (M5) |
+| Thấy vào bụi khi đứng ngoài | ≤ `BUSH_REVEAL_RANGE` = 100px (tâm–tâm) | `tuning.ts` (M5) |
+| Lộ diện khi đánh từ bụi | `BUSH_ATTACK_REVEAL_MS` = 1000ms sau mỗi lần gây sát thương (không tính dot) | `tuning.ts` (M5) |
+| Trụ / nhà chính địch | luôn thấy (cả máu), kể cả đã vỡ | `MatchRoom.syncViews` (M5) |
+| Quái rừng | chỉ thấy khi trong tầm nhìn; không gửi "bãi còn sống" | `vision.ts` (M5) |
+| Tướng địch bị che | vẫn trong `state.heroes` (bảng điểm), ẩn vị trí, máu, khiên, mục tiêu, cast, về nhà | `MatchState.ts` (M5) |
+| Đạn / castFx từ trong sương mù | đạn hiện khi bay vào tầm nhìn; castFx chỉ khi thấy người tung hoặc điểm `from` (người tung không ẩn thân) | `MatchRoom` (M5) |
+| Trong 60s giữ chỗ | bot server tạm điều khiển tướng (không đứng yên ở suối) | `MatchRoom.onDrop` (T6.1) |
+| Rời chủ động / quá 60s | bot thay hẳn ngay, giữ tướng + vàng + đồ | `MatchRoom.onLeave` (T6.1) |
 
 Chốt giá trị nào thì sửa GAME_DESIGN trước rồi sửa `constants.ts`.
 

@@ -1,8 +1,9 @@
-import type { AnnounceEvent, CastFxEvent, DamageEvent, DeathEvent, GameOverEvent } from '@rift/shared';
+import type { AnnounceEvent, CastFxEvent, DamageEvent, DeathEvent, GameOverEvent, ShopEvent } from '@rift/shared';
 import type { GameNet, Snapshot } from '../net';
 import { defOf } from '../render/heroInfo';
 import { audio, spatialGain, type SfxName } from './index';
 import { castSoundFor } from './castSound';
+import { recallCompleted, recallProgress } from '../render/recallLogic';
 
 /**
  * Maps net events and snapshot changes to sounds. Positional sounds fade with distance from the camera
@@ -13,6 +14,8 @@ export class GameAudio {
   private listener = { x: 0, y: 0 };
   private readonly lastAttack = new Map<string, number>();
   private lastRanks = -1;
+  private wasRecalling = false;
+  private recallPos = { x: 0, y: 0 };
   private offs: (() => void)[] = [];
   private pruneAt = 0;
 
@@ -26,6 +29,7 @@ export class GameAudio {
       net.on('gold', (ev) => { if (ev.amount > 0 && ev.reason !== 'passive') audio.play('gold'); }),
       net.on('respawn', (ev) => { if (ev.unitId === this.snap?.local?.id) audio.play('respawn'); }),
       net.on('announce', (ev) => this.onAnnounce(ev)),
+      net.on('shop', (ev) => this.onShop(ev)),
       net.on('gameOver', (ev) => this.onGameOver(ev, net)),
     );
   }
@@ -47,6 +51,9 @@ export class GameAudio {
       const sum = local.skillRanks.reduce((a, b) => a + b, 0);
       if (this.lastRanks >= 0 && sum > this.lastRanks) audio.play('skillLearn');
       this.lastRanks = sum;
+      this.checkRecall(local);
+    } else {
+      this.wasRecalling = false;
     }
     if (snap.timeMs > this.pruneAt) {
       this.pruneAt = snap.timeMs + 10_000;
@@ -63,6 +70,21 @@ export class GameAudio {
     if (prev === undefined || at <= prev || at <= 0 || e.dead) return;
     if (snap.timeMs - at > 400) return;
     this.at(ranged ? 'attackRanged' : 'attackMelee', e.x, e.y, 0.8, 0.95 + Math.random() * 0.1);
+  }
+
+  /** Own recall: sound when the channel starts, another one when it ends with a teleport (not when cancelled). */
+  private checkRecall(local: { x: number; y: number; dead: boolean; recallStartAt?: number; recallEndsAt?: number }): void {
+    const on = !local.dead && (local.recallEndsAt ?? 0) > 0 && recallProgress(local.recallStartAt, local.recallEndsAt, this.snap?.timeMs ?? 0) >= 0;
+    if (on && !this.wasRecalling) audio.play('recallStart');
+    else if (!on && this.wasRecalling && recallCompleted(true, false, Math.hypot(local.x - this.recallPos.x, local.y - this.recallPos.y))) audio.play('recallDone');
+    if (on || !this.wasRecalling) this.recallPos = { x: local.x, y: local.y };
+    this.wasRecalling = on;
+  }
+
+  private onShop(ev: ShopEvent): void {
+    if (ev.heroId !== this.snap?.local?.id) return;
+    if (ev.ok) audio.play(ev.action === 'buy' ? 'buy' : 'sell');
+    else audio.play('castFail');
   }
 
   /** Plays a world-space sound with distance falloff. */

@@ -88,6 +88,8 @@ export const RESPAWN_BASE_MS = 6_000;
 export const RESPAWN_PER_LEVEL_MS = 2_000;
 /** TBD: fountain heal, fraction of max HP per second (not in GAME_DESIGN). */
 export const FOUNTAIN_HEAL_PCT_PER_SEC = 0.1;
+/** TBD (GD silent): fountain heal / shop zone radius around BaseDef.fountain (px). */
+export const FOUNTAIN_RADIUS = 350;
 
 // ── Vision (GAME_DESIGN §5) ──────────────────────────────────────────────────
 export const VISION_RADIUS = { hero: 1200, minion: 800, tower: 1000 } as const;

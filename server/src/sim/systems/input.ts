@@ -15,6 +15,8 @@ import { canMove } from '../units';
 import type { QueuedCommand, SimHero } from '../types';
 import type { World } from '../World';
 import { applyAttackCommand, clearAttack } from './combat';
+import { cancelRecall, startRecall } from './recall';
+import { buyItem, sellItem } from './shop';
 
 /** Max movement time stored while a client is starved (jitter catch-up). */
 export const INPUT_BUDGET_CAP_MS = 200;
@@ -84,12 +86,18 @@ export function enqueueLevelSkill(hero: SimHero, raw: unknown): EnqueueResult {
   return 'ok';
 }
 
+/** `recall` (B): no payload. */
+export function enqueueRecall(hero: SimHero): EnqueueResult {
+  pushCommand(hero, { type: 'recall' });
+  return 'ok';
+}
+
 export function enqueueStopAttack(hero: SimHero): EnqueueResult {
   pushCommand(hero, { type: 'stopAttack' });
   return 'ok';
 }
 
-function pushCommand(hero: SimHero, cmd: QueuedCommand): void {
+export function pushCommand(hero: SimHero, cmd: QueuedCommand): void {
   hero.commandQueue.push(cmd);
   if (hero.commandQueue.length > MAX_COMMAND_QUEUE) hero.commandQueue.splice(0, hero.commandQueue.length - MAX_COMMAND_QUEUE);
 }
@@ -110,9 +118,15 @@ export function inputSystem(world: World): void {
     // Commands first: a WASD input released in the same tick still wins over auto-approach.
     for (const cmd of hero.commandQueue) {
       if (cmd.type === 'levelSkill') levelSkill(hero, cmd.slot);
+      else if (cmd.type === 'buy') buyItem(world, hero, cmd.itemId);
+      else if (cmd.type === 'sell') sellItem(world, hero, cmd.slot);
       else if (hero.dead) continue;
+      else if (cmd.type === 'recall') startRecall(world, hero);
       else if (cmd.type === 'stopAttack') clearAttack(hero);
-      else applyAttackCommand(world, hero, cmd);
+      else {
+        cancelRecall(hero);
+        applyAttackCommand(world, hero, cmd);
+      }
     }
     hero.commandQueue.length = 0;
     hero.movedByInput = false;

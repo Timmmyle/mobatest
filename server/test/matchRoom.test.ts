@@ -96,7 +96,7 @@ describe('MatchRoom', () => {
     await client.leave();
   });
 
-  it('removes the hero from state and sim when the client leaves', async () => {
+  it('a bot takes the hero over when the client leaves (T6.1: keeps 3v3, see reconnectRoom.test.ts)', async () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test' });
     const stay = await colyseus.connectTo(room, {}); // keeps the room alive (autoDispose)
     const client = await colyseus.connectTo(room, {});
@@ -104,9 +104,11 @@ describe('MatchRoom', () => {
     const id = heroIdOf(client.sessionId);
     expect(room.world.heroes.has(id)).toBe(true);
     await client.leave();
-    for (let i = 0; i < 20 && room.world.heroes.has(id); i++) await room.waitForNextTimestep();
-    expect(room.world.heroes.has(id)).toBe(false);
-    expect(room.state.heroes.has(id)).toBe(false);
+    for (let i = 0; i < 20 && !room.world.bots.has(id); i++) await room.waitForNextTimestep();
+    expect(room.world.heroes.has(id)).toBe(true);
+    expect(room.world.bots.has(id)).toBe(true);
+    expect(room.state.heroes.get(id)!.isBot).toBe(true);
+    expect(room.state.heroes.get(id)!.sessionId).toBe('');
     await stay.leave();
   });
 
@@ -201,6 +203,8 @@ describe('MatchRoom', () => {
     await room.waitForNextPatch();
     const id = heroIdOf(kage.sessionId);
     const sim = room.world.heroes.get(id)!;
+    // fog of war (M5): the enemy stands within vision range, so only stealth hides Kage
+    room.world.devTeleport(heroIdOf(enemy.sessionId), { x: sim.x + 300, y: sim.y - 200 });
     const patches = async (n: number) => {
       for (let i = 0; i < n; i++) {
         await room.waitForNextPatch();

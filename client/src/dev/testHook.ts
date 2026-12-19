@@ -30,6 +30,19 @@ export function installTestHook(net: GameNet, camera: Phaser.Cameras.Scene2D.Cam
           }
         : null;
     },
+    /** Scoreboard data of every hero (hidden enemies included). */
+    roster: () =>
+      (frame.snap?.roster ?? []).map((r) => ({
+        id: r.id, name: r.name, team: r.team, heroId: r.heroId, level: r.level, kills: r.kills, deaths: r.deaths, assists: r.assists, cs: r.cs,
+        items: [...r.items], dead: r.dead, isBot: r.isBot, connected: r.connected, isLocal: r.isLocal, visible: r.visible,
+      })),
+    /** Own item slots ('' = empty) and gold. */
+    items: () => ({ items: [...(frame.snap?.local?.items ?? [])], gold: frame.snap?.local?.gold ?? 0 }),
+    recall: () => {
+      const l = frame.snap?.local;
+      return l ? { startAt: l.recallStartAt ?? 0, endsAt: l.recallEndsAt ?? 0 } : null;
+    },
+    connection: () => net.connection ?? 'connected',
     units: () =>
       (frame.snap?.units ?? []).map((u) => ({ id: u.id, kind: u.kind, team: u.team, x: u.x, y: u.y, hp: u.hp, dead: u.dead })),
     minions: () =>

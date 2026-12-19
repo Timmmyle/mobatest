@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { audio } from '../audio';
+import { httpBaseOf, prewarmServer, serverUrl } from '../net';
 import { Backdrop } from '../ui/backdrop';
 import { hasSavedProfile, loadProfile, NAME_MAX, sanitizeName, saveProfile } from '../ui/profile';
 import { FONT, label, makeButton, makePanel, makeSettingsBlock, PAL } from '../ui/widgets';
@@ -21,6 +22,8 @@ export class MenuScene extends Phaser.Scene {
   create(): void {
     audio.install();
     audio.playMusic('menu');
+    // Wake a sleeping free-tier server early (see net/wakeup.ts); no-op after the first call.
+    if (!new URLSearchParams(location.search).has('net')) prewarmServer(httpBaseOf(serverUrl()));
     this.backdrop = new Backdrop(this);
     this.nameInput = this.createNameInput();
     this.build();

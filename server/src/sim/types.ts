@@ -32,7 +32,10 @@ export interface QueuedInput {
 export type QueuedCommand =
   | { type: 'attack'; targetId?: string; point?: Vec2 }
   | { type: 'stopAttack' }
-  | { type: 'levelSkill'; slot: SkillSlot };
+  | { type: 'levelSkill'; slot: SkillSlot }
+  | { type: 'recall' }
+  | { type: 'buy'; itemId: string }
+  | { type: 'sell'; slot: number };
 
 /** Validated cast request, processed by the skills system (ARCHITECTURE §4 step 5). */
 export interface QueuedCast {
@@ -235,6 +238,8 @@ export interface SimUnit {
   invulnerable: boolean;
   /** Temporary passives (jungle buffs); their hooks live in `hooks` with sourceId = passive id (M4). */
   timedPassives: SimTimedPassive[];
+  /** Vision (M5): seen inside its bush until this match time (it dealt damage). Undefined = never. */
+  revealedUntil?: number;
 }
 
 /** A PassiveDef granted for a limited time (red / blue buff). */
@@ -306,7 +311,16 @@ export interface SimHero extends SimUnit {
   kills: number;
   deaths: number;
   assists: number;
+  /** Enemy heroes (summons credit their owner) that damaged or crowd-controlled this hero → last time (assists). */
   damagedBy: Map<string, number>;
+  /** Creep score: lane minions + jungle monsters last-hit (M5). */
+  cs: number;
+
+  // ── shop / recall (M5) ──
+  /** Item id per inventory slot ('' = empty), length ITEM_SLOTS. */
+  items: string[];
+  /** Recall channel (B) in progress, or null. */
+  recall: { startedAt: number; endsAt: number } | null;
 }
 
 /** Allied unit created by a summon effect. */
@@ -384,7 +398,10 @@ export interface SimNpc extends SimUnit {
   attackingAt: number;
   structure?: StructureInfo;
   monster?: MonsterInfo;
+  /** Lane walker data: minions and the Rift Herald (kind 'herald', which also has `herald`). */
   minion?: MinionInfo;
+  /** Rift Herald (boss reward, M5): despawns at expiresAt. */
+  herald?: { expiresAt: number };
 }
 
 /** Runtime state of a jungle camp (M4). */

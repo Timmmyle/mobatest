@@ -132,6 +132,29 @@ export const SFX = {
     s.tone({ f0: 1760, t: t + 0.05, dur: 0.09, vol: 0.09 * g });
     return 150;
   },
+  buy: (s, t, g) => {
+    s.tone({ type: 'square', f0: 988, t, dur: 0.05, vol: 0.1 * g });
+    s.tone({ type: 'square', f0: 1319, t: t + 0.05, dur: 0.05, vol: 0.1 * g });
+    s.tone({ type: 'triangle', f0: 1760, t: t + 0.1, dur: 0.12, vol: 0.14 * g });
+    return 260;
+  },
+  sell: (s, t, g) => {
+    s.tone({ type: 'triangle', f0: 1568, t, dur: 0.06, vol: 0.12 * g });
+    s.tone({ type: 'square', f0: 1047, t: t + 0.06, dur: 0.06, vol: 0.08 * g });
+    s.tone({ type: 'triangle', f0: 698, t: t + 0.12, dur: 0.1, vol: 0.1 * g });
+    return 240;
+  },
+  recallStart: (s, t, g) => {
+    s.tone({ type: 'triangle', f0: 330, f1: 660, t, dur: 0.5, vol: 0.14 * g });
+    s.tone({ type: 'sine', f0: 495, f1: 990, t: t + 0.05, dur: 0.5, vol: 0.08 * g });
+    return 560;
+  },
+  recallDone: (s, t, g) => {
+    s.noise({ filter: 'highpass', f0: 2500, f1: 6000, t, dur: 0.25, vol: 0.12 * g });
+    s.tone({ type: 'triangle', f0: 660, f1: 1760, t, dur: 0.3, vol: 0.18 * g });
+    s.tone({ type: 'sine', f0: 1320, f1: 2640, t: t + 0.1, dur: 0.25, vol: 0.08 * g });
+    return 400;
+  },
   respawn: (s, t, g) => {
     s.tone({ type: 'triangle', f0: 300, f1: 900, t, dur: 0.22, vol: 0.2 * g });
     return 240;
@@ -157,5 +180,5 @@ export type SfxName = keyof typeof SFX;
 
 /** Limiter priority: key moments may exceed the voice cap (2), frequent noises are droppable (0). */
 export const SFX_PRIORITY: Partial<Record<SfxName, number>> = {
-  kill: 2, death: 2, levelUp: 2, victory: 2, defeat: 2, towerDie: 2, alert: 2, uiClick: 2, uiBack: 2, hurt: 1, skillLearn: 1,
+  kill: 2, death: 2, levelUp: 2, victory: 2, defeat: 2, towerDie: 2, alert: 2, uiClick: 2, uiBack: 2, buy: 2, sell: 2, recallDone: 1, hurt: 1, skillLearn: 1,
 };

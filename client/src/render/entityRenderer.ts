@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import type { EntityView, HeroView } from '../net';
 import { attackingAtOf, castingUntilOf, channelUntilOf } from './frameState';
-import { teamColor, NEUTRAL_COLOR, css } from './colors';
+import { teamColor, NEUTRAL_COLOR, css, shade } from './colors';
 import { defOf, heroColor } from './heroInfo';
 import { monsterLook } from './monsterInfo';
 import { structureBox } from './structureRenderer';
@@ -10,6 +10,8 @@ import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
 import type { MapView } from './mapRenderer';
 import { diffVisible, hasStoneSkin } from './fxLogic';
 import { smokePuff } from './smoke';
+import { recallCompleted, recallProgress } from './recallLogic';
+import { RecallFx } from './recallFx';
 
 const LUNGE_MS = 220;
 const FLASH_MS = 160;
@@ -28,6 +30,10 @@ export interface SyncCtx {
 
 function isHero(e: EntityView): e is HeroView {
   return e.kind === 'hero';
+}
+
+function heroLabel(h: HeroView): string {
+  return `${h.isBot ? '[BOT] ' : ''}${h.name}`;
 }
 
 /** Towers and nexus are drawn by StructureLayer, not by EntityLayer. */
@@ -119,6 +125,11 @@ class EntitySprite {
   private readonly barFill: Phaser.GameObjects.Image;
   private readonly barShield: Phaser.GameObjects.Image;
   private silhouette: Phaser.GameObjects.Graphics | null = null;
+  private nameText: Phaser.GameObjects.Text | null = null;
+  private nameShown = '';
+  private discText: Phaser.GameObjects.Text | null = null;
+  /** Hero is channelling a recall (for the burst when it completes). */
+  recalling = false;
   private statusG: Phaser.GameObjects.Graphics | null = null;
   private statusDrawn = false;
   private readonly castBg: Phaser.GameObjects.Image | null = null;
@@ -165,10 +176,11 @@ class EntitySprite {
 
     // Standing body.
     const mon = e.kind === 'monster' || e.kind === 'boss' ? monsterLook(e.defId, e.kind) : null;
-    const fill = hero ? heroColor(e) : mon ? mon.fill : e.team === 'neutral' ? NEUTRAL_COLOR : team;
-    const ch = mon ? mon.letter : (hero ? (defOf(e)?.name ?? (e as HeroView).name ?? e.defId) : e.kind).charAt(0).toUpperCase();
-    // Monsters get an accent stripe instead of a team stripe.
-    const stripe = mon ? mon.accent : team;
+    const herald = e.kind === 'herald';
+    const fill = hero ? heroColor(e) : mon ? mon.fill : herald ? shade(team, 0.8) : e.team === 'neutral' ? NEUTRAL_COLOR : team;
+    const ch = herald ? 'S' : mon ? mon.letter : (hero ? (defOf(e)?.name ?? (e as HeroView).name ?? e.defId) : e.kind).charAt(0).toUpperCase();
+    // Monsters get an accent stripe instead of a team stripe; the herald a golden one.
+    const stripe = herald ? 0xfde047 : mon ? mon.accent : team;
     const anchorY = (t: { h: number }) => (t.h - PAD) / t.h;
     const bt = minion
       ? minionTexture(scene, w, h, fill, team, e.defId === 'ranged' ? 'ranged' : 'melee')
@@ -200,12 +212,19 @@ class EntitySprite {
           .setOrigin(0.5),
       );
     }
+    if (herald) {
+      items.push(scene.add.text(0, -h - 20, 'Sứ Giả', { fontFamily: 'monospace', fontSize: '12px', color: css(0xfde047), stroke: '#000000', strokeThickness: 3 }).setOrigin(0.5));
+    }
     if (hero) {
-      items.push(
-        scene.add
-          .text(0, -h - 20, `${(e as HeroView).isBot ? '[BOT] ' : ''}${(e as HeroView).name}`, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 })
-          .setOrigin(0.5),
-      );
+      this.nameShown = heroLabel(e as HeroView);
+      this.nameText = scene.add
+        .text(0, -h - 20, this.nameShown, { fontFamily: 'monospace', fontSize: '12px', color: '#ffffff', stroke: '#000000', strokeThickness: 3 })
+        .setOrigin(0.5);
+      this.discText = scene.add
+        .text(0, -h - 20, '(!)', { fontFamily: 'monospace', fontSize: '12px', color: '#f87171', stroke: '#000000', strokeThickness: 3, fontStyle: 'bold' })
+        .setOrigin(0, 0.5)
+        .setVisible(false);
+      items.push(this.nameText, this.discText);
     }
     if (hero) {
       // Cast / channel bar just above the body, under the hp bar.
@@ -309,6 +328,16 @@ class EntitySprite {
       if (hidden) this.silhouette.setPosition(x, y);
     }
 
+    if (this.nameText && isHero(e)) {
+      const lab = heroLabel(e);
+      if (lab !== this.nameShown) {
+        this.nameShown = lab;
+        this.nameText.setText(lab);
+      }
+      const off = !e.connected && !e.isBot;
+      this.discText?.setVisible(off);
+      if (off) this.discText?.setX(Math.round(this.nameText.width / 2 + 3));
+    }
     this.updateCastBar(e, timeMs);
     this.updateStatuses(e, timeMs, now, dead);
 
@@ -337,6 +366,15 @@ class EntitySprite {
     if (!this.castBg || !this.castFill) return;
     const channel = channelUntilOf(e);
     const cast = castingUntilOf(e);
+    const rp = isHero(e) && !e.dead ? recallProgress(e.recallStartAt, e.recallEndsAt, timeMs) : -1;
+    this.recalling = rp >= 0;
+    if (rp >= 0 && channel <= timeMs && cast <= timeMs) {
+      this.castBg.setVisible(true);
+      this.castFill.setVisible(true).setTint(0xbfdbfe);
+      this.castFill.setDisplaySize(Math.max(1, Math.round(this.barW * rp)), 3);
+      this.castUntil = 0;
+      return;
+    }
     const until = channel > timeMs ? channel : cast > timeMs ? cast : 0;
     if (until === 0 || e.dead) {
       this.castBg.setVisible(false);
@@ -371,6 +409,7 @@ class EntitySprite {
     const shielded = !dead && e.shield > 0;
     const stone = !dead && hasStoneSkin(e, timeMs);
     const stealthGlow = !dead && e.statuses.some((st) => st.type === 'stealth' && st.endsAt > timeMs);
+    const recalling = !dead && this.recalling;
     let hasRed = false;
     let hasBlue = false;
     if (!dead && e.buffs) {
@@ -380,7 +419,7 @@ class EntitySprite {
         else if (b.id === 'blue') hasBlue = true;
       }
     }
-    if (active.length === 0 && !shielded && !stone && !stealthGlow && !hasRed && !hasBlue) {
+    if (active.length === 0 && !shielded && !stone && !stealthGlow && !recalling && !hasRed && !hasBlue) {
       if (this.statusDrawn) {
         g.clear();
         this.statusDrawn = false;
@@ -408,6 +447,14 @@ class EntitySprite {
       const rad = Math.min(this.w / 2, this.h / 3);
       g.lineStyle(3, 0xa78bfa, 0.55 + Math.sin(now / 250) * 0.15);
       g.strokeRoundedRect(-this.w / 2 - 2, -this.h - 2, this.w + 4, this.h + 4, rad + 1);
+    }
+    if (recalling) {
+      // Recall: light column and rings rising around the feet.
+      const k = (now % 900) / 900;
+      g.fillStyle(0xbfdbfe, 0.22).fillRect(-this.r * 0.9, -this.h - 30, this.r * 1.8, this.h + 30);
+      g.fillStyle(0xffffff, 0.2).fillRect(-this.r * 0.35, -this.h - 30, this.r * 0.7, this.h + 30);
+      g.lineStyle(3, 0x93c5fd, 0.9 - k * 0.7).strokeEllipse(0, -k * this.h, this.r * (2.4 - k * 0.8), this.r * (1.1 - k * 0.3));
+      g.lineStyle(2, 0xffffff, 0.7).strokeEllipse(0, 0, this.r * 2.2, this.r * 1.0);
     }
     // Jungle buffs: pulsing foot aura + colored dots right of the hp bar.
     const pulse = 0.5 + Math.sin(now / 200) * 0.2;
@@ -449,8 +496,11 @@ export class EntityLayer {
   private heroIds = new Set<string>();
   private readonly heroPos = new Map<string, { x: number; y: number }>();
   private readonly stealthOn = new Set<string>();
+  private readonly recallFx: RecallFx;
 
-  constructor(private readonly scene: Phaser.Scene, private readonly view: MapView) {}
+  constructor(private readonly scene: Phaser.Scene, private readonly view: MapView) {
+    this.recallFx = new RecallFx(scene);
+  }
 
   /** `lockedId`: target locked by the local hero (red mark). */
   sync(entities: Iterable<EntityView>, timeMs: number, lockedId: string, ctx: SyncCtx): void {
@@ -474,7 +524,14 @@ export class EntityLayer {
         this.sprites.set(e.id, s);
       }
       s.seen = true;
+      const wasRecalling = s.recalling;
+      const px = s.x;
+      const py = s.y;
       s.update(e, timeMs, now, e.id === lockedId && lockedId !== '', this.view, ctx);
+      if (isHero(e) && recallCompleted(wasRecalling, s.recalling, Math.hypot(s.x - px, s.y - py))) {
+        this.recallFx.burst(px, py);
+        this.recallFx.burst(s.x, s.y);
+      }
     }
     for (const [id, s] of this.sprites) {
       if (!s.seen) {
@@ -487,6 +544,7 @@ export class EntityLayer {
       }
     }
     this.updateGhosts(now);
+    this.recallFx.update();
     this.heroVisibility(heroNow);
   }
 
@@ -549,5 +607,9 @@ export class EntityLayer {
 
   get count(): number {
     return this.sprites.size;
+  }
+
+  destroy(): void {
+    this.recallFx.destroy();
   }
 }

@@ -19,8 +19,14 @@
  *  5. No target → walk the lane waypoints (MapDef.lanes[].waypoints[team]).
  *  Walking slides along walls and structures and side-steps when stuck (walk.ts). Minions push each
  *  other apart softly and are pushed (one way) out of heroes.
- * Death (step 11): MINION_GOLD to the hero that landed the last hit (summon → owner),
+ * Death (step 11): MINION_GOLD to the hero that landed the last hit (summon → owner, +1 CS),
  * MINION_XP split among enemy heroes within XP_SHARE_RADIUS (shareXpNear).
+ *
+ * Rift Herald (boss reward, spawnHerald): kind 'herald', stats CampReward.heraldStats, spawned at the
+ * team's minion spawn of the lane with the fewest living enemy lane towers (ties: match RNG), walks
+ * that lane with the minion AI but ranks structures first (sticky on them), ignores calls for help,
+ * deals HERALD_STRUCTURE_DAMAGE_MULT × damage to structures and despawns after its duration.
+ * Towers and minions treat it like a minion. No gold / XP / CS when it dies (TBD).
  */
 import {
   MINION_GOLD,
@@ -31,6 +37,7 @@ import {
   findFreeSpot,
   resolveCircle,
   type LaneDef,
+  type Stats,
   type Team,
   type Vec2,
 } from '@rift/shared';
@@ -50,6 +57,9 @@ import {
   MINION_WINDUP_MS,
   WAYPOINT_PASS,
   WAYPOINT_REACH,
+  HERALD_RADIUS,
+  HERALD_STRUCTURE_DAMAGE_MULT,
+  HERALD_WINDUP_MS,
 } from '../tuning';
 import type { MinionInfo, SimHero, SimNpc, SimSummon, SimUnit } from '../types';
 import { canAttack, canMove, isHero, isTargetableBy, newUnitFields } from '../units';
@@ -116,6 +126,71 @@ export function spawnMinion(world: World, team: Team, lane: LaneDef, type: Minio
   return n;
 }
 
+/** Lane for a new herald of `team`: fewest living enemy lane towers, ties broken by the match RNG. */
+export function heraldLane(world: World, team: Team): LaneDef | undefined {
+  const lanes = world.map.lanes;
+  if (lanes.length === 0) return undefined;
+  const count = (lane: LaneDef) => {
+    let n = 0;
+    for (const u of world.npcs.values()) if (u.structure && !u.dead && u.team !== team && u.structure.lane === lane.id) n++;
+    return n;
+  };
+  const counts = lanes.map(count);
+  const min = Math.min(...counts);
+  const best = lanes.filter((_, i) => counts[i] === min);
+  return best.length === 1 ? best[0] : best[world.rng.int(0, best.length - 1)];
+}
+
+/** Rift Herald for `team` (boss reward). Returns undefined when the map has no lanes. */
+export function spawnHerald(world: World, team: Team, heraldStats: Stats, durationMs: number, lane = heraldLane(world, team)): SimNpc | undefined {
+  if (!lane) return undefined;
+  const path = lane.waypoints[team];
+  const at = world.map.bases[team].minionSpawn[lane.id] ?? path[0];
+  if (!at) return undefined;
+  const p = findFreeSpot(world.grid, at.x, at.y, HERALD_RADIUS);
+  const first = path[1] ?? path[0] ?? p;
+  const stats = { ...heraldStats };
+  const n: SimNpc = {
+    ...newUnitFields(),
+    id: world.nextEntityIdFor('n'),
+    kind: 'herald',
+    team,
+    defId: 'herald',
+    x: p.x,
+    y: p.y,
+    facing: Math.atan2(first.y - p.y, first.x - p.x),
+    radius: HERALD_RADIUS,
+    level: 1,
+    stats,
+    baseStats: stats,
+    hp: stats.maxHp,
+    dead: false,
+    attack: { ranged: false, projectileSpeed: MINION_PROJECTILE_SPEED, windupMs: HERALD_WINDUP_MS, fx: 'herald' },
+    targetId: '',
+    attackReadyAt: 0,
+    windupEndsAt: 0,
+    attackingAt: 0,
+    minion: {
+      type: 'melee',
+      lane: lane.id,
+      path,
+      wp: path.length > 1 ? 1 : path.length,
+      xp: 0,
+      gold: 0,
+      stuckCheckAt: -1,
+      stuckX: 0,
+      stuckY: 0,
+      sidestepUntil: 0,
+      sidestepSign: 1,
+      helpUntil: 0,
+    },
+    herald: { expiresAt: world.timeMs + durationMs },
+  };
+  world.npcs.set(n.id, n);
+  world.emit({ type: 'announce', data: { kind: 'heraldSpawned', team, targetId: n.id } });
+  return n;
+}
+
 /** Spawns one wave on every lane for every enabled team. */
 export function spawnWave(world: World): void {
   const order: MinionType[] = [];
@@ -171,7 +246,8 @@ function pickTarget(m: SimNpc, foes: readonly SimUnit[]): SimUnit | undefined {
     if (!attackable(m, u)) continue;
     const d = reach(m, u);
     if (d > MINION_AGGRO_RANGE) continue;
-    const rank = isHero(u) ? 1 : isStructureKind(u) ? 2 : 0;
+    // minion: minions/summons/herald → heroes → structures; herald: structures → minions → heroes
+    const rank = m.herald ? (isStructureKind(u) ? 0 : isHero(u) ? 2 : 1) : isHero(u) ? 1 : isStructureKind(u) ? 2 : 0;
     if (rank < bestRank || (rank === bestRank && d < bestD)) {
       best = u;
       bestD = d;
@@ -198,6 +274,11 @@ function chooseTarget(world: World, m: SimNpc, info: MinionInfo, foes: readonly 
   const now = world.timeMs;
   const cur = m.targetId ? world.getUnit(m.targetId) : undefined;
   const curValid = attackable(m, cur) && reach(m, cur) <= MINION_LEASH_RANGE;
+  if (m.herald) {
+    // sticky on structures and units; re-picks only when the target is gone / out of reach
+    if (curValid && (isStructureKind(cur) || !isHero(cur))) return cur;
+    return pickTarget(m, foes);
+  }
   const helping = curValid && isHero(cur) && now < info.helpUntil;
   if (world.heroHits.length && !helping) {
     const help = helpTarget(world, m);
@@ -244,7 +325,8 @@ function minionAttack(world: World, m: SimNpc, target: SimUnit): void {
       kind: 'minion',
     });
   } else {
-    dealDamage(world, m, target, m.stats.ad, 'physical', { basic: false, kind: 'minion' });
+    const raw = m.herald && isStructureKind(target) ? m.stats.ad * HERALD_STRUCTURE_DAMAGE_MULT : m.stats.ad;
+    dealDamage(world, m, target, raw, 'physical', { basic: false, kind: 'minion' });
   }
 }
 
@@ -285,6 +367,10 @@ export function minionAiSystem(world: World): void {
   for (const m of world.npcs.values()) {
     const info = m.minion;
     if (!info || m.dead) continue;
+    if (m.herald && world.timeMs >= m.herald.expiresAt) {
+      world.npcs.delete(m.id); // time is up: the herald vanishes (no death, no reward)
+      continue;
+    }
     if (m.motion) {
       m.windupEndsAt = 0;
       continue;
@@ -367,7 +453,11 @@ export function onMinionDeath(world: World, m: SimNpc, killerId: string | undefi
   world.npcs.delete(m.id);
   const info = m.minion;
   if (!info) return;
+  if (m.herald) return; // TBD: no reward for killing a herald
   const hero = creditHero(world, killerId);
-  if (hero && hero.team !== m.team) grantGold(world, hero, info.gold, 'minion');
+  if (hero && hero.team !== m.team) {
+    hero.cs++;
+    grantGold(world, hero, info.gold, 'minion');
+  }
   if (m.team !== 'neutral') shareXpNear(world, otherTeam(m.team), m, info.xp);
 }

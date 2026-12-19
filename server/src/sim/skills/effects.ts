@@ -21,7 +21,7 @@ import {
 } from '@rift/shared';
 import { customEffects } from '../custom';
 import { KNOCKBACK_SPEED, PULL_SPEED } from '../tuning';
-import type { Motion, SimHero, SimUnit, SkillCtx } from '../types';
+import type { Motion, SimHero, SimSummon, SimUnit, SkillCtx } from '../types';
 import { checkCondition, isHero, isUntargetable } from '../units';
 import type { World } from '../World';
 import { fireHooks, fireSkillHit } from './hooks';
@@ -262,6 +262,7 @@ export function applyStatus(world: World, u: SimUnit, type: StatusType, duration
   if (enemy && isUntargetable(u)) return;
   let dur = Math.max(0, durationMs);
   if (enemy && !opts.noReduction && CC_STATUSES.includes(type)) dur = ccDuration(dur, ccReductionOf(u));
+  if (enemy && isHero(u) && CC_STATUSES.includes(type)) creditAssist(world, u, opts.sourceId);
 
   if (type === 'knockback' || type === 'pull') {
     const o = opts.origin ?? { x: u.x, y: u.y };
@@ -328,6 +329,13 @@ export function applyStatus(world: World, u: SimUnit, type: StatusType, duration
     }
     s.power = power;
   } else u.statuses.push({ type, endsAt, sourceId: opts.sourceId, power, key: opts.key ?? '' });
+}
+
+/** Crowd control by an enemy hero (summons credit their owner) counts toward assists (damage step records damage). */
+function creditAssist(world: World, victim: SimHero, sourceId: string): void {
+  let src = world.getUnit(sourceId);
+  if (src && src.kind === 'summon') src = world.getUnit((src as SimSummon).ownerId);
+  if (isHero(src) && src.team !== victim.team) victim.damagedBy.set(src.id, world.timeMs);
 }
 
 export function healUnit(world: World, u: SimUnit, amount: number): void {

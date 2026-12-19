@@ -1,5 +1,6 @@
-import { getHero, SKILL_MAX_RANK, type AttackMsg, type CastMsg, type ServerEvents, type SkillAction, type SkillSlot, type Team, type Vec2, type MapDef, type SkillDef, type EffectDef } from '@rift/shared';
-import type { EntityView, GameNet, HeroView, Snapshot, StatusView, ZoneView } from '../net';
+import { getHero, getItem, ITEM_SLOTS, RECALL_MS, SELL_REFUND_RATIO, SKILL_MAX_RANK, type AttackMsg, type CastMsg, type ServerEvents, type SkillAction, type SkillSlot, type Team, type Vec2, type MapDef, type SkillDef, type EffectDef } from '@rift/shared';
+import type { ConnState, EntityView, GameNet, HeroView, RosterEntry, Snapshot, StatusView, ZoneView } from '../net';
+import { inShopZone } from '../ui/shopLogic';
 import { cooldownAt } from '../ui/skillText';
 import type { ProjectileLike } from '../render/frameState';
 
@@ -18,7 +19,7 @@ function blankHero(id: string, defId: string, name: string, team: Team, x: numbe
   return {
     id, kind: 'hero', defId, team, x, y, facing: 0, hp: 600, maxHp: 600, shield: 0, dead: false, statuses: [],
     sessionId: id, name, level: 1, xp: 0, gold: 500, skillPoints: 1,
-    skillRanks: [0, 0, 0], cooldownEnds: [0, 0, 0], items: [], kills: 0, deaths: 0, assists: 0,
+    skillRanks: [0, 0, 0], cooldownEnds: [0, 0, 0], items: ['', '', ''], kills: 0, deaths: 0, assists: 0, cs: 0,
     respawnAt: 0, connected: true, isLocal, attackTargetId: '', attackingAt: -1e9, castingUntil: 0, channelUntil: 0, heroId: defId,
   };
 }
@@ -54,6 +55,9 @@ export class FakeGameNet implements GameNet {
   private readonly pending: Pending[] = [];
   private nextId = 0;
   private shieldUntil = 0;
+  private conn: ConnState = 'connected';
+  private readonly connListeners = new Set<(s: ConnState) => void>();
+  private readonly map: MapDef;
   /** Same dev hooks the real net will expose in dev builds. */
   readonly dev = {
     teleport: (x: number, y: number): void => { this.me.x = x; this.me.y = y; },
@@ -65,9 +69,11 @@ export class FakeGameNet implements GameNet {
   };
 
   constructor(map: MapDef, heroId = 'aldric') {
+    this.map = map;
     const spawn = map.bases.blue.heroSpawns[0] ?? { x: 300, y: 300 };
     this.me = blankHero('me', heroId, getHero(heroId)?.name ?? 'Player', 'blue', spawn.x, spawn.y, true);
     this.me.level = 3;
+    this.me.gold = 2500;
     this.me.skillRanks = [1, 1, 0];
     this.me.skillPoints = 1;
     const mid = (this.mid = { x: (map.cols * map.tileSize) / 2, y: (map.rows * map.tileSize) / 2 });
@@ -115,6 +121,9 @@ export class FakeGameNet implements GameNet {
     mk({ id: 'fm2', kind: 'monster', defId: 'mon_thu_da_nho', team: 'neutral', x: base.x + 70, y: base.y + 10, maxHp: 220, radius: 20 });
     mk({ id: 'fm3', kind: 'monster', defId: 'mon_quy_nham_thach', team: 'neutral', x: base.x + 200, y: base.y + 60, maxHp: 1000, radius: 40 });
     mk({ id: 'fm4', kind: 'monster', defId: 'mon_linh_thach_lam', team: 'neutral', x: base.x + 320, y: base.y + 60, maxHp: 900, radius: 40, invulnerable: true });
+    // Heralds (one per team) near the middle.
+    mk({ id: 'herald-b', kind: 'herald', defId: 'herald', team: 'blue', x: this.mid.x - 260, y: this.mid.y - 120, maxHp: 1500, hp: 1100, radius: 30 });
+    mk({ id: 'herald-r', kind: 'herald', defId: 'herald', team: 'red', x: this.mid.x + 260, y: this.mid.y + 120, maxHp: 1500, radius: 30 });
     mk({ id: 'fm5', kind: 'boss', defId: 'mon_boss_vet_nut', team: 'neutral', x: base.x + 520, y: base.y + 100, maxHp: 8000, hp: 6000, radius: 70 });
   }
 
@@ -223,6 +232,8 @@ export class FakeGameNet implements GameNet {
     this.last = now;
     const timeMs = now - this.t0;
     const t = timeMs / 1000;
+    if (this.me.recallEndsAt && (this.me.dead || this.move.x !== 0 || this.move.y !== 0 || this.lockedId !== '')) this.cancelRecall();
+    else if (this.me.recallEndsAt && timeMs >= this.me.recallEndsAt) this.finishRecall();
     if (!this.me.dead) {
       this.me.x += this.move.x * SPEED * dt;
       this.me.y += this.move.y * SPEED * dt;
@@ -250,6 +261,7 @@ export class FakeGameNet implements GameNet {
       phase: this.ended ? 'ended' : 'playing',
       winner: this.ended,
       local: this.me,
+      roster: this.roster(),
       heroes: [this.me, ...this.bots.map((b) => b.h)],
       units: [...this.minions.map((m) => m.e), ...this.extras],
       zones: this.fakeZones,
@@ -426,9 +438,77 @@ export class FakeGameNet implements GameNet {
     me.skillRanks = r;
     me.skillPoints -= 1;
   }
-  recall(): void {}
-  buy(_itemId: string): void {}
-  sell(_slot: number): void {}
+  private cancelRecall(): void {
+    this.me.recallStartAt = 0;
+    this.me.recallEndsAt = 0;
+  }
+
+  private finishRecall(): void {
+    const sp = this.map.bases.blue.heroSpawns[0] ?? this.map.bases.blue.fountain;
+    this.me.x = sp.x;
+    this.me.y = sp.y;
+    this.cancelRecall();
+  }
+
+  recall(): void {
+    if (this.me.dead || this.me.recallEndsAt) return;
+    const t = this.now();
+    this.me.recallStartAt = t;
+    this.me.recallEndsAt = t + RECALL_MS;
+  }
+
+  buy(itemId: string): void {
+    const me = this.me;
+    const item = getItem(itemId);
+    const fail = (reason: ServerEvents['shop']['reason']): void => this.emit('shop', { heroId: me.id, action: 'buy', ok: false, itemId, slot: -1, gold: me.gold, reason });
+    if (!item) return fail('unknownItem');
+    if (!me.dead && !inShopZone(me.x, me.y, this.map, 'blue')) return fail('range');
+    if (item.passive && me.items.includes(itemId)) return fail('duplicate');
+    const slot = me.items.findIndex((x) => !x);
+    if (slot < 0) return fail('slots');
+    if (me.gold < item.cost) return fail('gold');
+    me.gold -= item.cost;
+    const items = [...me.items];
+    items[slot] = itemId;
+    me.items = items;
+    this.emit('shop', { heroId: me.id, action: 'buy', ok: true, itemId, slot, gold: me.gold });
+  }
+
+  sell(slot: number): void {
+    const me = this.me;
+    const id = me.items[slot] ?? '';
+    if (!id) {
+      this.emit('shop', { heroId: me.id, action: 'sell', ok: false, itemId: '', slot, gold: me.gold, reason: 'emptySlot' });
+      return;
+    }
+    me.gold += Math.floor((getItem(id)?.cost ?? 0) * SELL_REFUND_RATIO);
+    const items = [...me.items];
+    items[slot] = '';
+    me.items = items;
+    this.emit('shop', { heroId: me.id, action: 'sell', ok: true, itemId: id, slot, gold: me.gold });
+  }
+
+  /** Scoreboard: every hero, one enemy marked as hidden and one disconnected ally. */
+  private roster(): RosterEntry[] {
+    const mk = (h: FakeHero, visible: boolean, over: Partial<RosterEntry> = {}): RosterEntry => ({
+      id: h.id, sessionId: h.sessionId, name: h.name, team: h.team as Team, heroId: h.heroId, level: h.level, kills: h.kills, deaths: h.deaths,
+      assists: h.assists, cs: h.cs ?? 0, items: h.items, dead: h.dead, respawnAt: h.respawnAt, isBot: !!h.isBot, connected: h.connected,
+      isLocal: h.isLocal, visible, ...over,
+    });
+    const out = [mk(this.me, true, { kills: 3, deaths: 1, assists: 2, cs: 41 })];
+    this.bots.forEach((b, i) => out.push(mk(b.h, i !== 4, { kills: i, deaths: 1, assists: i % 3, cs: 10 * i, level: 2 + i, ...(i === 1 ? { connected: false, isBot: false } : {}) })));
+    return out;
+  }
+
+  /** Dev helper: simulate a connection state (shows the reconnect / closed overlay). */
+  setConn(state: ConnState): void {
+    this.conn = state;
+    for (const cb of this.connListeners) cb(state);
+  }
+
+  get connection(): ConnState {
+    return this.conn;
+  }
   selectHero(_heroId: string): void {}
 
   on<K extends keyof ServerEvents>(type: K, cb: (event: ServerEvents[K]) => void): () => void {
@@ -437,8 +517,9 @@ export class FakeGameNet implements GameNet {
     set.add(cb as Listener);
     return () => { set.delete(cb as Listener); };
   }
-  onConnectionChange(_cb: (state: 'connected' | 'reconnecting' | 'closed') => void): () => void {
-    return () => {};
+  onConnectionChange(cb: (state: ConnState) => void): () => void {
+    this.connListeners.add(cb);
+    return () => { this.connListeners.delete(cb); };
   }
   async leave(): Promise<void> {}
 }

@@ -15,7 +15,8 @@
  * Rewards (on death): XP + gold of the MonsterDef to the killer (summon → owner).
  * Camp cleared: CampReward 'buff' → timed passive on the killer hero for durationMs (lost on death, TBD);
  * boss (kind 'boss') → BOSS_XP_TEAM to every hero of the killer's team + `announce bossKilled`.
- * TODO(M5): CampReward 'herald' (Rift Herald pushing a lane) needs minions / lanes.
+ * CampReward 'herald' (boss, killed by a hero or its summon): the killer's team gets a Rift Herald
+ * (minions.ts spawnHerald). Jungle last hits count as CS.
  */
 import {
   BOSS_XP_TEAM,
@@ -35,6 +36,7 @@ import { canAttack, canMove, isHero, isTargetableBy, newUnitFields } from '../un
 import type { World } from '../World';
 import { edgeDistance } from './combat';
 import { grantGold, grantTeamXp, grantXp } from './progression';
+import { spawnHerald } from './minions';
 import { applyTimedPassive, clearUnitEffects } from './status';
 
 /** Monster spawn spots: CampPlacement.spawns, else the first at the center and the rest on a ring. */
@@ -277,6 +279,7 @@ export function onMonsterDeath(world: World, m: SimNpc, killerId: string | undef
   const camp = campOf(world, m);
   const hero = creditHero(world, killerId);
   if (hero && m.monster) {
+    hero.cs++;
     grantXp(world, hero, m.monster.xp);
     grantGold(world, hero, m.monster.gold, 'monster');
   }
@@ -294,5 +297,6 @@ export function onMonsterDeath(world: World, m: SimNpc, killerId: string | undef
     applyTimedPassive(world, hero, reward.buffId, reward.passive, reward.durationMs);
     world.emit({ type: 'announce', data: { kind: 'buffTaken', team: hero.team, actorId: hero.id, targetId: reward.buffId } });
   }
-  // TODO(M5): reward 'herald' → Rift Herald for hero.team (needs minions / lane AI).
+  // Boss reward: the killing team gets a Rift Herald pushing a lane (minions.ts).
+  if (reward?.type === 'herald' && hero) spawnHerald(world, hero.team, reward.heraldStats, reward.durationMs);
 }

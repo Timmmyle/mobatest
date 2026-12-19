@@ -122,6 +122,7 @@ export function tryCast(world: World, hero: SimHero, cast: QueuedCast): void {
   // success
   hero.cooldownEnds[slot - 1] = now + cooldownAfterCdr(scalarAt(skill.cooldownMs, rank), hero.stats.cdr);
   cancelWindup(hero);
+  hero.recall = null; // casting cancels recall (B)
   hero.statuses = hero.statuses.filter((s) => s.type !== 'stealth');
   hero.facing = Math.atan2(dir.y, dir.x);
   const ctx: SkillCtx = {

@@ -3,6 +3,7 @@ import * as sharedNs from '@rift/shared';
 import { getHero, type JoinOptions, type MapDef } from '@rift/shared';
 import * as netNs from '../net';
 import type { GameNet, JoinMatch } from '../net';
+import { httpBaseOf, serverUrl, waitForServer } from '../net';
 import { FakeGameNet } from '../dev/fakeNet';
 import { DEV_MAP } from '../dev/fakeMap';
 import { audio } from '../audio';
@@ -51,6 +52,14 @@ export class BootScene extends Phaser.Scene {
           ...(dev.devClass ? { devClass: dev.devClass } : {}),
           ...(dev.bots ?? {}),
         } as JoinOptions);
+        // Free hosts sleep when idle: wait for /health (up to ~90 s) and tell the player why it is slow.
+        await waitForServer({
+          baseUrl: httpBaseOf(serverUrl()),
+          onWaiting: () => {
+            label.setText('Server đang khởi động, có thể mất ~1 phút...');
+            setStatus('Waking server...');
+          },
+        });
         net = await joinMatch(opts);
       } else {
         if (!dev.fake) warn = ' (joinMatch not available, using fake net)';

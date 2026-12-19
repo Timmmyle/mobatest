@@ -3,7 +3,7 @@
  * so frames can be delayed (lag simulation), buffered and interpolated safely.
  */
 import { MAX_LEVEL, XP_TABLE, type StatusType, type Team, type UnitKind } from '@rift/shared';
-import type { BuffView, EntityView, HeroView, ProjectileView, Snapshot, StatusView, ZoneView } from './types';
+import type { BuffView, EntityView, HeroView, ProjectileView, RosterEntry, Snapshot, StatusView, ZoneView } from './types';
 
 export interface ServerFrame {
   timeMs: number;
@@ -15,6 +15,8 @@ export interface ServerFrame {
   units: EntityView[];
   zones: ZoneView[];
   projectiles: ProjectileView[];
+  /** Every hero (scoreboard), hidden enemies included (M5). */
+  roster?: RosterEntry[];
 }
 
 /** Minimal structural view of the schema objects (the client decodes them via reflection). */
@@ -67,6 +69,9 @@ interface HeroLike extends UnitLike {
   castingSlot?: number;
   channelUntil?: number;
   isBot?: boolean;
+  cs?: number;
+  recallStartAt?: number;
+  recallEndsAt?: number;
 }
 interface ProjectileLike {
   id: string;
@@ -156,9 +161,30 @@ export function xpProgress(level: number, xp: number): { xpToNext: number; xpLev
 
 export function extractFrame(state: StateLike, localSessionId: string): ServerFrame {
   const heroes: HeroFrame[] = [];
+  const roster: RosterEntry[] = [];
   state.heroes?.forEach((h) => {
-    // Position withheld by the server (enemy in stealth; fog from M5): not visible to this client.
-    if (!Number.isFinite(h.x) || !Number.isFinite(h.y)) return;
+    const visible = Number.isFinite(h.x) && Number.isFinite(h.y);
+    roster.push({
+      id: h.id,
+      sessionId: h.sessionId,
+      name: h.name,
+      team: h.team as Team,
+      heroId: h.heroId ?? '',
+      level: h.level,
+      kills: h.kills,
+      deaths: h.deaths,
+      assists: h.assists,
+      cs: h.cs ?? 0,
+      items: toArray(h.items),
+      dead: h.dead,
+      respawnAt: h.respawnAt,
+      isBot: !!h.isBot,
+      connected: h.connected,
+      isLocal: h.sessionId === localSessionId,
+      visible,
+    });
+    // Position withheld by the server (enemy in fog / bush / stealth): not visible to this client.
+    if (!visible) return;
     const st = statuses(h);
     heroes.push({
       ...unitView(h),
@@ -185,6 +211,9 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
       castingSlot: h.castingSlot ?? 0,
       channelUntil: h.channelUntil ?? 0,
       isBot: !!h.isBot,
+      cs: h.cs ?? 0,
+      recallStartAt: h.recallStartAt ?? 0,
+      recallEndsAt: h.recallEndsAt ?? 0,
       stealthed: st.some((s) => s.type === 'stealth'),
       lastInputSeq: h.lastInputSeq,
       ...xpProgress(h.level, h.xp),
@@ -236,5 +265,6 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
     units,
     zones,
     projectiles,
+    roster,
   };
 }

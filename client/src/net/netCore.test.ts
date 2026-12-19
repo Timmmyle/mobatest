@@ -155,3 +155,24 @@ describe('NetCore – projectiles and attack fields (T2.1)', () => {
     expect(s.local!.facing).toBeCloseTo(Math.PI / 2, 6);
   });
 });
+
+describe('NetCore – reconnection (T6.1)', () => {
+  it('continues its input seq above an ack it never sent (a bot played the hero meanwhile)', () => {
+    const core = new NetCore('me');
+    const start = RIFT_MAP.bases.blue.heroSpawns[0]!;
+    const frame = (t: number, ack: number): ServerFrame => ({
+      timeMs: t, tick: t / TICK_MS, phase: 'playing', winner: '', mapId: RIFT_MAP.id,
+      heroes: [hero('h_me', 'me', start, ack)], units: [], zones: [], projectiles: [],
+    });
+    core.onFrame(frame(50, 0), 0);
+    core.setInput({ x: 1, y: 0 }, { x: 0, y: 0 });
+    expect(core.nextInput(10).seq).toBe(1);
+    expect(core.nextInput(60).seq).toBe(2);
+    // back from a disconnect: the server acked seq 900 (bot inputs)
+    core.onFrame(frame(100, 900), 100);
+    expect(core.nextInput(110).seq).toBe(901);
+    // normal acks below our seq change nothing
+    core.onFrame(frame(150, 901), 150);
+    expect(core.nextInput(160).seq).toBe(902);
+  });
+});

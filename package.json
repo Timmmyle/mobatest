@@ -18,7 +18,9 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "sim": "tsx tools/bots/sim.ts",
-    "build": "npm run build -w @rift/client && npm run build -w @rift/server",
+    "build": "npm run build:client && npm run build:server",
+    "build:client": "npm run build -w @rift/client",
+    "build:server": "npm run build -w @rift/server",
     "start": "npm run start -w @rift/server"
   },
   "devDependencies": {

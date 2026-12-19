@@ -1,0 +1,30 @@
+# Render Blueprint: game server (Colyseus, WebSocket). See docs/DEPLOY.md.
+# The client is deployed separately on Vercel (vercel.json) and points here with VITE_SERVER_URL.
+services:
+  - type: web
+    name: rift-clash-server
+    runtime: node
+    region: singapore
+    plan: free
+    # NODE_ENV=production would make npm skip devDependencies (esbuild) – include them for the build.
+    buildCommand: npm ci --include=dev && npm run build:server
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeploy: true
+    # Only redeploy when server-side code changes (client changes go to Vercel).
+    buildFilter:
+      paths:
+        - server/**
+        - shared/**
+        - package.json
+        - package-lock.json
+        - render.yaml
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Comma separated page origins allowed to matchmake, e.g. https://rift-clash.vercel.app
+      # Left empty = allow all. Set it in the Render dashboard after the Vercel URL is known.
+      - key: ALLOWED_ORIGINS
+        sync: false

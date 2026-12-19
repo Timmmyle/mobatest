@@ -9,3 +9,4 @@ export { attackPeriodMs, attackWindupMs, edgeDistance } from './systems/combat';
 export { totalShield, hasStatus, canMove, canAttack, isUntargetable, matchesFilter } from './units';
 export { slowOf, computeStats } from './systems/stats';
 export { customActions, customEffects } from './custom';
+export { VisionState, TEAMS, buildBushIds } from './systems/vision';

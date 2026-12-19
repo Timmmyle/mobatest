@@ -4,6 +4,7 @@
  * System order: docs/ARCHITECTURE.md §4 (only implemented systems run).
  */
 import {
+  ITEM_SLOTS,
   JUNGLE_CAMPS,
   MAX_LEVEL,
   MINION_FIRST_WAVE_MS,
@@ -27,7 +28,7 @@ import { Rng } from './rng';
 import { skillsSystem } from './skills/cast';
 import { buildHeroHooks } from './skills/hooks';
 import { cancelMotion } from './skills/motion';
-import { combatSystem } from './systems/combat';
+import { clearAttack, combatSystem } from './systems/combat';
 import { damageSystem } from './systems/damage';
 import { economySystem } from './systems/economy';
 import { jungleAiSystem, jungleSpawnSystem, setupCamps } from './systems/jungle';
@@ -39,15 +40,18 @@ import {
   enqueueCast,
   enqueueInput,
   enqueueLevelSkill,
+  enqueueRecall,
   enqueueStopAttack,
   inputSystem,
   type EnqueueResult,
 } from './systems/input';
 import { movementSystem } from './systems/movement';
+import { enqueueBuy, enqueueSell } from './systems/shop';
 import { projectileSystem } from './systems/projectiles';
 import { statsSystem } from './systems/stats';
 import { statusSystem } from './systems/status';
 import { summonSystem } from './systems/summons';
+import { VisionState, visionSystem } from './systems/vision';
 import { zoneSystem } from './systems/zones';
 import { BASIC_PROJECTILE_SPEED, BONUS_SKILL_POINTS, RANGED_ATTACK_MIN_RANGE } from './tuning';
 import type {
@@ -153,6 +157,10 @@ export class World {
   private warned = new Set<string>();
   /** Duration of the last step() in ms (performance monitoring; not used by game logic). */
   lastStepMs = 0;
+  /** Duration of the vision system in the last step() (ms, monitoring). */
+  lastVisionMs = 0;
+  /** Fog of war / bushes (system 14): what each team sees. Read by the room only. */
+  readonly vision: VisionState;
 
   constructor(options: WorldOptions) {
     this.map = options.map;
@@ -167,6 +175,13 @@ export class World {
     setupCamps(this, options.campDefs ?? JUNGLE_CAMPS);
     const m = options.minions ?? (structures && this.map.lanes.length > 0);
     this.minionTeams = m === true ? ['blue', 'red'] : m === false ? [] : [...m];
+    this.vision = new VisionState(this.map);
+    this.vision.update(this);
+  }
+
+  /** Recomputes vision now (the room calls it when a client joins between two ticks). */
+  updateVision(): void {
+    this.vision.update(this);
   }
 
   addHero(opts: AddHeroOptions): SimHero {
@@ -233,6 +248,9 @@ export class World {
       deaths: 0,
       assists: 0,
       damagedBy: new Map(),
+      cs: 0,
+      items: Array.from({ length: ITEM_SLOTS }, () => ''),
+      recall: null,
     };
     const p = this.spawnPoint(hero.team, hero.spawnIndex, radius);
     hero.x = p.x;
@@ -247,10 +265,27 @@ export class World {
     return this.minionTeams.length > 0;
   }
 
+  /**
+   * Hands a hero back to its player (reconnect): the bot stops, queued bot commands are dropped and
+   * the hero stands still until the player's next input.
+   */
+  releaseBot(heroId: string): void {
+    if (!this.bots.delete(heroId)) return;
+    const hero = this.heroes.get(heroId);
+    if (!hero) return;
+    hero.inputQueue.length = 0;
+    hero.commandQueue.length = 0;
+    hero.castQueue.length = 0;
+    hero.move = { x: 0, y: 0 };
+    clearAttack(hero);
+  }
+
   /** Makes an existing hero a server-side bot. */
   addBot(heroId: string, opts: BotOptions = {}): HeroBot {
     const hero = this.heroes.get(heroId);
     if (!hero) throw new Error(`hero ${heroId} not found`);
+    const existing = this.bots.get(heroId);
+    if (existing) return existing;
     const bot = new HeroBot(this, heroId, opts);
     this.bots.set(heroId, bot);
     return bot;
@@ -288,6 +323,27 @@ export class World {
     const hero = this.heroes.get(heroId);
     if (!hero) return 'unknownHero';
     return enqueueLevelSkill(hero, raw);
+  }
+
+  /** Queues a recall (B) request. */
+  enqueueRecall(heroId: string): EnqueueResult {
+    const hero = this.heroes.get(heroId);
+    if (!hero) return 'unknownHero';
+    return enqueueRecall(hero);
+  }
+
+  /** Validates and queues a raw `buy` payload ({ itemId }); applied by the input system. */
+  enqueueBuy(heroId: string, raw: unknown): EnqueueResult {
+    const hero = this.heroes.get(heroId);
+    if (!hero) return 'unknownHero';
+    return enqueueBuy(hero, raw);
+  }
+
+  /** Validates and queues a raw `sell` payload ({ slot }); applied by the input system. */
+  enqueueSell(heroId: string, raw: unknown): EnqueueResult {
+    const hero = this.heroes.get(heroId);
+    if (!hero) return 'unknownHero';
+    return enqueueSell(hero, raw);
   }
 
   // ── dev commands (the room only wires them outside production) ──
@@ -443,7 +499,7 @@ export class World {
     const t0 = performance.now();
     // 0 bots: think and queue commands like a client would (consumed by the input system below)
     botSystem(this);
-    // 1 input (+ attack / levelSkill commands)
+    // 1 input (+ attack / stopAttack / levelSkill / recall / buy / sell commands)
     inputSystem(this);
     // 2 status (expiry, dots, marks, terrain flags, onTick hooks, taunt)
     statusSystem(this);
@@ -467,12 +523,16 @@ export class World {
     zoneSystem(this);
     // 10 damage + 11 death
     damageSystem(this);
-    // 12 economy (respawn, fountain, passive gold)
+    // 12 economy (passive gold, recall cancel / completion, respawn, fountain)
     economySystem(this);
     // 13 spawners (jungle camps, minion waves)
     jungleSpawnSystem(this);
     minionSpawnSystem(this);
-    // 14 vision: M5. 15 victory: endMatch() is called when a nexus dies (step 11).
+    // 14 vision (fog of war, bushes: what each team may receive). 15 victory: endMatch() is called
+    // when a nexus dies (step 11).
+    const tv = performance.now();
+    visionSystem(this);
+    this.lastVisionMs = performance.now() - tv;
     this.tick++;
     this.timeMs += TICK_MS;
     this.lastStepMs = performance.now() - t0;

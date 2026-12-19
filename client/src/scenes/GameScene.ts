@@ -9,6 +9,9 @@ import { ProjectileLayer } from '../render/projectileRenderer';
 import { DamageNumbers } from '../render/floatText';
 import { attackTargetOf, frame } from '../render/frameState';
 import { visibleLock } from '../render/fxLogic';
+import { FogLayer } from '../render/fogLayer';
+import { LockWatch } from '../render/lockWatch';
+import { HotKeys, HUD_EVENTS } from '../input/HotKeys';
 import { InputController } from '../input/InputController';
 import { SkillInput } from '../input/SkillInput';
 import { uiState } from '../input/castSettings';
@@ -41,6 +44,9 @@ export class GameScene extends Phaser.Scene {
   private indicator!: IndicatorLayer;
   private skillFx!: SkillFxLayer;
   private gameAudio!: GameAudio;
+  private fog!: FogLayer;
+  private hotKeys!: HotKeys;
+  private readonly lockWatch = new LockWatch();
   /** False until the camera has snapped onto the local hero (first frame, re-lock). */
   private wasLocked = false;
   private latestEnemies: EntityView[] = [];
@@ -81,11 +87,20 @@ export class GameScene extends Phaser.Scene {
     // Esc opens the pause menu, unless it is only cancelling a skill aim. Registered (capture) BEFORE SkillInput
     // so it still sees the aim state SkillInput is about to clear.
     const onEsc = (ev: KeyboardEvent): void => {
-      if (ev.code === 'Escape' && !ev.repeat && this.skillInput.aiming === null) this.game.events.emit('toggle-pause');
+      if (ev.code !== 'Escape' || ev.repeat || this.skillInput.aiming !== null) return;
+      // Esc closes the shop first, then opens the pause menu.
+      this.game.events.emit(uiState.shopOpen ? HUD_EVENTS.closeShop : 'toggle-pause');
     };
     window.addEventListener('keydown', onEsc, true);
     this.skillInput = new SkillInput(this, this.net, this.input2, () => !(frame.snap?.local?.dead ?? false));
-    this.input2.blockAttack = () => this.skillInput.aiming !== null || uiState.overUi || uiState.modal;
+    this.input2.blockAttack = () => this.skillInput.aiming !== null || uiState.overUi || uiState.modal || uiState.shopOpen;
+    this.hotKeys = new HotKeys(this, this.net, () => !(frame.snap?.local?.dead ?? false));
+    this.fog = new FogLayer(this, this.map);
+    const onMinimapGoto = (x: number, y: number): void => {
+      // Locked camera follows the hero: the click only pings on the minimap. Unlocked (Space): jump the view.
+      if (!this.input2.cameraLocked) this.cameras.main.centerOn(x, y);
+    };
+    this.game.events.on(HUD_EVENTS.minimapGoto, onMinimapGoto);
     this.indicator = new IndicatorLayer(this);
     this.skillFx = new SkillFxLayer(this, this.net);
     installTestHook(this.net, this.cameras.main);
@@ -107,10 +122,15 @@ export class GameScene extends Phaser.Scene {
     this.events.once('shutdown', () => {
       this.skillFx.destroy();
       this.gameAudio.destroy();
+      this.hotKeys.destroy();
+      this.fog.destroy();
+      this.layer.destroy();
+      this.game.events.off(HUD_EVENTS.minimapGoto, onMinimapGoto);
       window.removeEventListener('keydown', onEsc, true);
       audio.playMusic(null);
       uiState.overUi = false;
       uiState.modal = false;
+      uiState.shopOpen = false;
       for (const off of offs) off();
       this.scene.stop('Hud');
     });
@@ -133,10 +153,14 @@ export class GameScene extends Phaser.Scene {
     const all: EntityView[] = [...snap.heroes, ...snap.units];
     const myTeam = snap.local?.team ?? this.net.team;
     this.latestEnemies = all.filter((e) => !e.dead && e.team !== myTeam && e.id !== snap.local?.id);
-    this.layer.sync(all, snap.timeMs, visibleLock(attackTargetOf(snap.local), new Set(all.map((x) => x.id))), { myTeam: myTeam ?? null, localId: snap.local?.id ?? '', lastHitDmg: lastHitDamage(snap.local) });
+    const visibleIds = new Set(all.map((x) => x.id));
+    // The locked target vanished (fog / bush / stealth): drop the lock instead of chasing a ghost.
+    if (this.lockWatch.shouldDrop(attackTargetOf(snap.local), visibleIds, this.time.now)) this.net.stopAttack();
+    this.layer.sync(all, snap.timeMs, visibleLock(attackTargetOf(snap.local), visibleIds), { myTeam: myTeam ?? null, localId: snap.local?.id ?? '', lastHitDmg: lastHitDamage(snap.local) });
     this.structures.sync(snap.units, snap.timeMs, myTeam ?? null, snap.local);
     this.projectiles.sync(snap);
     this.worldFx.update(snap);
+    this.fog.update(snap, myTeam === 'blue' || myTeam === 'red' ? myTeam : null);
     this.skillFx.sync(snap);
     {
       const c = this.cameras.main;

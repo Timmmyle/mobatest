@@ -20,16 +20,25 @@
  *    range (non-ult also at a big enough minion group), self/ally skills while fighting a hero,
  *    mobility-away skills to escape. A reaction delay (seeded RNG) separates casts;
  *  - levels skills when it has points: ult when allowed, else the lower of 1 / 2 (1 on ties);
- *  - HP < BOT_RETREAT_HP → walks back to the fountain, heals to BOT_RESUME_HP, returns to lane.
+ *  - HP < BOT_RETREAT_HP → retreat: recalls (B) when no enemy hero is within BOT_RECALL_SAFE_RADIUS and
+ *    it was not hit for BOT_RECALL_QUIET_MS (walks away if one shows up while channeling), otherwise
+ *    walks back to the fountain; heals to BOT_RESUME_HP, returns to lane;
+ *  - shopping (in the shop zone or while dead, every BOT_SHOP_INTERVAL_MS): items suited to its class
+ *    (ITEM_CLASSES), boots (items with moveSpeed) first, then the cheapest; never two of the same item;
+ *    with full slots it sells its cheapest non-boots item for one costing ≥ BOT_UPGRADE_RATIO × as much.
  * Every random choice uses the bot's own Rng seeded from the match seed + hero id.
  */
 import {
+  ITEM_CLASSES,
+  ITEMS,
   canLevelSkill,
+  type ItemDef,
   type LaneId,
   type SkillAction,
   type SkillDef,
   type SkillSlot,
   type Vec2,
+  FOUNTAIN_RADIUS,
 } from '@rift/shared';
 import { Rng } from '../rng';
 import {
@@ -43,7 +52,10 @@ import {
   BOT_TOWER_MARGIN,
   BOT_TOWER_TANK_SHOTS,
   BOT_WAVE_CLEAR_MIN,
-  FOUNTAIN_RADIUS,
+  BOT_RECALL_QUIET_MS,
+  BOT_RECALL_SAFE_RADIUS,
+  BOT_SHOP_INTERVAL_MS,
+  BOT_UPGRADE_RATIO,
   SIDESTEP_MS,
   STUCK_CHECK_MS,
   STUCK_MIN_MOVE,
@@ -51,6 +63,8 @@ import {
 import type { SimHero, SimNpc, SimUnit } from '../types';
 import { canMove, isHero, isTargetableBy } from '../units';
 import type { World } from '../World';
+import { canRecall } from '../systems/recall';
+import { buyBlocker, canShop, sellRefund } from '../systems/shop';
 import { makePath, pointAt, project, steerToward, type NavPath } from './nav';
 
 export interface BotOptions {
@@ -125,7 +139,7 @@ export class HeroBot {
   readonly path: NavPath;
   mode: 'lane' | 'retreat' = 'lane';
   /** Counters (tests / headless stats). */
-  readonly stats = { casts: 0, levelUps: 0, retreats: 0, attacks: 0 };
+  readonly stats = { casts: 0, levelUps: 0, retreats: 0, attacks: 0, recalls: 0, buys: 0, sells: 0 };
   private readonly world: World;
   private readonly rng: Rng;
   private seq = 0;
@@ -138,12 +152,15 @@ export class HeroBot {
   private stuckY = 0;
   private sidestepUntil = 0;
   private sidestepSign = 1;
+  private nextShopAt = 0;
 
   constructor(world: World, heroId: string, opts: BotOptions = {}) {
     this.world = world;
     this.heroId = heroId;
     this.rng = new Rng((world.seed ^ hashId(heroId)) >>> 0);
     const hero = world.heroes.get(heroId)!;
+    // taking over a player's hero (disconnect): continue its input sequence (older seqs are stale)
+    this.seq = hero.lastQueuedSeq;
     const lanes = world.map.lanes;
     const lane = (opts.lane && lanes.find((l) => l.id === opts.lane)) || lanes[hero.spawnIndex % Math.max(1, lanes.length)];
     this.lane = lane?.id ?? 'top';
@@ -157,6 +174,7 @@ export class HeroBot {
     const hero = world.heroes.get(this.heroId);
     if (!hero) return;
     this.levelSkills(hero);
+    this.shop(hero);
     if (hero.dead) {
       this.mode = 'lane';
       this.attackId = '';
@@ -194,6 +212,46 @@ export class HeroBot {
     // nothing to fight: walk to the lane position (behind the allied wave, outside dangerous towers)
     const goal = Math.min(this.desiredProgress(hero), this.safeCap(danger, hero, myS));
     this.moveTo(hero, goal, 40);
+  }
+
+  // ── shop ──
+
+  /** Items this bot wants, in buying order: boots first, then cheapest (ties: id). */
+  wishList(hero: SimHero): ItemDef[] {
+    const boots = (d: ItemDef) => ((d.stats.moveSpeed ?? 0) > 0 ? 0 : 1);
+    return Object.values(ITEMS)
+      .filter((d) => (ITEM_CLASSES[d.id] ?? []).includes(hero.heroClass))
+      .sort((a, b) => boots(a) - boots(b) || a.cost - b.cost || (a.id < b.id ? -1 : 1));
+  }
+
+  private shop(hero: SimHero): void {
+    const world = this.world;
+    if (world.timeMs < this.nextShopAt || !canShop(world, hero)) return;
+    this.nextShopAt = world.timeMs + BOT_SHOP_INTERVAL_MS;
+    const wish = this.wishList(hero).filter((d) => !hero.items.includes(d.id));
+    const free = hero.items.some((id) => !id);
+    if (free) {
+      const next = wish[0];
+      if (next && !buyBlocker(world, hero, next.id) && world.enqueueBuy(hero.id, { itemId: next.id }) === 'ok') this.stats.buys++;
+      return;
+    }
+    // full: replace the cheapest non-boots item by a much better one
+    let slot = -1;
+    let cheapest: ItemDef | undefined;
+    hero.items.forEach((id, i) => {
+      const d = ITEMS[id];
+      if (!d || (d.stats.moveSpeed ?? 0) > 0) return;
+      if (!cheapest || d.cost < cheapest.cost) {
+        cheapest = d;
+        slot = i;
+      }
+    });
+    if (!cheapest) return;
+    const budget = hero.gold + sellRefund(cheapest);
+    const better = wish.find((d) => d.cost >= cheapest!.cost * BOT_UPGRADE_RATIO && d.cost <= budget);
+    if (!better) return;
+    if (world.enqueueSell(hero.id, { slot }) === 'ok') this.stats.sells++;
+    if (world.enqueueBuy(hero.id, { itemId: better.id }) === 'ok') this.stats.buys++;
   }
 
   // ── skills ──
@@ -422,6 +480,19 @@ export class HeroBot {
     const world = this.world;
     const f = world.map.bases[hero.team].fountain;
     const foes = this.enemyHeroes(hero);
+    const atHome = Math.hypot(hero.x - f.x, hero.y - f.y) <= FOUNTAIN_RADIUS;
+    const threat = nearest(hero, foes, BOT_RECALL_SAFE_RADIUS);
+    if (!atHome && !threat) {
+      if (hero.recall) {
+        this.input(hero, { x: 0, y: 0 }, f); // keep still while channeling
+        return;
+      }
+      if (canRecall(hero) && world.timeMs - hero.lastDamagedAt >= BOT_RECALL_QUIET_MS) {
+        if (world.enqueueRecall(hero.id) === 'ok') this.stats.recalls++;
+        this.input(hero, { x: 0, y: 0 }, f);
+        return;
+      }
+    }
     const chaser = nearest(hero, foes, 450);
     if (chaser && world.timeMs >= this.nextCastAt && !hero.casting && !hero.channel) {
       for (const slot of SLOTS) {

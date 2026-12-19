@@ -30,4 +30,6 @@ export const uiState = {
   overUi: false,
   /** A modal overlay (pause menu) is open: the game scene must ignore clicks. */
   modal: false,
+  /** The shop panel (P) is open: clicks must not become attacks and Esc closes the shop before opening the pause menu. */
+  shopOpen: false,
 };

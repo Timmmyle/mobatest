@@ -6,3 +6,4 @@ export * from './sim';
 export * from './map';
 export * from './heroes';
 export * from './jungle';
+export * from './items';

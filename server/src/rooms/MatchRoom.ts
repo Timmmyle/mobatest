@@ -5,12 +5,14 @@ import {
   HEROES,
   ITEM_SLOTS,
   MAX_PLAYERS,
+  RECONNECT_HOLD_MS,
   START_GOLD,
   TEAM_SIZE,
   TICK_RATE,
   TICK_MS,
   type HeroDef,
   type JoinOptions,
+  type ServerEvents,
   type Team,
 } from '@rift/shared';
 import { HERO_POS_TAG, HeroState, MatchState, ProjectileState, StatusState, UnitState, ZoneState } from '../schema';
@@ -24,6 +26,7 @@ import {
   type SimHero,
   type SimProjectile,
   type SimSkillShot,
+  type SimEvent,
   type SimUnit,
   type SimZone,
 } from '../sim';
@@ -38,6 +41,19 @@ export interface MatchRoomOptions extends JoinOptions {
 
 /** Dev commands (devTeleport / devSetLevel / devResetCooldowns) are refused in production. */
 export const DEV_COMMANDS_ENABLED = process.env.NODE_ENV !== 'production';
+
+/** What one client's StateView currently holds (ids), per collection. */
+interface Seen {
+  /** Heroes whose HERO_POS_TAG fields the view holds. */
+  heroes: Set<string>;
+  units: Set<string>;
+  zones: Set<string>;
+  projectiles: Set<string>;
+}
+
+function newSeen(): Seen {
+  return { heroes: new Set(), units: new Set(), zones: new Set(), projectiles: new Set() };
+}
 
 /** Statuses as shown on the client: one icon per type (longest), plus untargetable while leaping. */
 function statusList(u: SimUnit, now: number): { type: string; endsAt: number }[] {
@@ -70,8 +86,18 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   /** Server-side bots wanted: 'fill' = keep 3v3, N = up to N bots (JoinOptions.bots / fillBots). */
   private botTarget: number | 'fill' = 0;
   private botSeq = 0;
-  /** Per client (sessionId): hero ids whose position (HERO_POS_TAG) its StateView currently holds. */
-  private seen = new Map<string, Set<string>>();
+  /** Per client (sessionId): what its StateView currently holds (fog of war, see syncViews). */
+  private seen = new Map<string, Seen>();
+  /**
+   * Heroes of dropped players waiting for a reconnection (RECONNECT_HOLD_MS): a bot plays them
+   * meanwhile (they are in world.bots but are not counted as bots for the 3v3 fill).
+   */
+  private held = new Set<string>();
+  /** Reconnection window (ms). Tests shorten it; players cannot change it. */
+  static reconnectHoldMs = RECONNECT_HOLD_MS;
+  /** Monitoring: duration (ms) of the last syncViews() and of the last whole room update. */
+  lastSyncViewsMs = 0;
+  lastUpdateMs = 0;
 
   override onCreate(options: MatchRoomOptions = {}): void {
     // A bot match belongs to the player who created it: keep it out of public matchmaking,
@@ -105,6 +131,15 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     this.onMessage(C2S.levelSkill, (client, msg: unknown) => {
       this.world.enqueueLevelSkill(heroIdOf(client.sessionId), msg);
     });
+    this.onMessage(C2S.recall, (client) => {
+      this.world.enqueueRecall(heroIdOf(client.sessionId));
+    });
+    this.onMessage(C2S.buy, (client, msg: unknown) => {
+      this.world.enqueueBuy(heroIdOf(client.sessionId), msg);
+    });
+    this.onMessage(C2S.sell, (client, msg: unknown) => {
+      this.world.enqueueSell(heroIdOf(client.sessionId), msg);
+    });
     if (DEV_COMMANDS_ENABLED) {
       this.onMessage(C2S.devTeleport, (client, msg: unknown) => {
         this.world.devTeleport(heroIdOf(client.sessionId), msg);
@@ -116,7 +151,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
         this.world.devResetCooldowns(heroIdOf(client.sessionId));
       });
     }
-    // recall / buy / sell / selectHero (and dev commands in production): later milestones.
+    // selectHero (and dev commands in production): later milestones.
     // Until then they are ignored silently (no "no handler" log spam).
     this.onMessage('*', () => {});
 
@@ -139,15 +174,65 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     this.addHeroState(sim, client.sessionId, false);
     this.rebalanceBots();
     client.view = new StateView();
-    this.seen.set(client.sessionId, new Set());
+    this.seen.set(client.sessionId, newSeen());
+    this.world.updateVision(); // the new hero is a vision source of its team right away
     this.syncViews(); // before the first full state is sent
   }
 
+  /**
+   * Connection lost without a leave (GAME_DESIGN §7): the hero stays in the match for
+   * RECONNECT_HOLD_MS, played by a bot meanwhile; the client may come back with its reconnection
+   * token (same session → same hero, team, gold, items). When the hold expires Colyseus calls onLeave.
+   */
+  override onDrop(client: Client): void {
+    const id = heroIdOf(client.sessionId);
+    const hs = this.state.heroes.get(id);
+    if (!hs || !this.world.heroes.has(id)) return; // nothing to hold: onLeave follows
+    this.held.add(id);
+    hs.connected = false;
+    this.world.addBot(id);
+    // rejected when the hold expires (then Colyseus calls onLeave) or when the room is disposing
+    Promise.resolve(this.allowReconnection(client, MatchRoom.reconnectHoldMs / 1000)).catch(() => {});
+  }
+
+  override onReconnect(client: Client): void {
+    const id = heroIdOf(client.sessionId);
+    this.held.delete(id);
+    this.world.releaseBot(id);
+    const hs = this.state.heroes.get(id);
+    if (hs) hs.connected = true;
+    if (!this.seen.has(client.sessionId)) this.seen.set(client.sessionId, newSeen());
+    if (!client.view) client.view = new StateView();
+    this.syncViews();
+  }
+
+  /** Left for good (leave(), or the reconnection hold expired): a bot takes the hero over (keeps 3v3). */
   override onLeave(client: Client): void {
-    // Reconnect hold (RECONNECT_HOLD_MS) comes in M6.
-    this.removeHeroEverywhere(heroIdOf(client.sessionId));
+    const id = heroIdOf(client.sessionId);
     this.seen.delete(client.sessionId);
+    this.held.delete(id);
+    if (this.world.heroes.has(id)) this.botTakeOver(id);
     this.rebalanceBots();
+  }
+
+  /** A server bot plays this (former player) hero from now on: level, gold, items are kept. */
+  private botTakeOver(id: string): void {
+    this.world.addBot(id);
+    const hs = this.state.heroes.get(id);
+    if (hs) {
+      hs.isBot = true;
+      hs.sessionId = '';
+      hs.connected = true;
+    }
+    // the bot replaces a player: it is wanted even in a room that asked for no bots
+    if (this.botTarget !== 'fill') this.botTarget = Math.min(MAX_PLAYERS, this.botTarget + 1);
+  }
+
+  /** Bots that count as bots (a held hero belongs to a player who may come back). */
+  private botCount(): number {
+    let n = 0;
+    for (const id of this.world.bots.keys()) if (!this.held.has(id)) n++;
+    return n;
   }
 
   // ── bots (T6.1) ──
@@ -168,15 +253,15 @@ export class MatchRoom extends Room<{ state: MatchState }> {
 
   /** Adds / removes bots so that bots = wanted (capped by free seats), keeping teams balanced. */
   private rebalanceBots(): void {
-    if (this.botTarget === 0 && this.world.bots.size === 0) return;
-    const humans = this.world.heroes.size - this.world.bots.size;
+    if (this.botTarget === 0 && this.botCount() === 0) return;
+    const humans = this.world.heroes.size - this.botCount();
     const free = Math.max(0, MAX_PLAYERS - humans);
     const want = this.botTarget === 'fill' ? free : Math.min(this.botTarget, free);
-    while (this.world.bots.size > want) {
+    while (this.botCount() > want) {
       const c = this.teamCounts();
       if (!this.removeBot(c.blue > c.red ? 'blue' : c.red > c.blue ? 'red' : undefined)) break;
     }
-    while (this.world.bots.size < want) {
+    while (this.botCount() < want) {
       const c = this.teamCounts();
       const team: Team = c.blue <= c.red ? 'blue' : 'red';
       if (c[team] >= TEAM_SIZE) break;
@@ -188,6 +273,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   private removeBot(team?: Team): boolean {
     const bots: SimHero[] = [];
     for (const id of this.world.bots.keys()) {
+      if (this.held.has(id)) continue;
       const h = this.world.heroes.get(id);
       if (h) bots.push(h);
     }
@@ -221,7 +307,8 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   private removeHeroEverywhere(id: string): void {
     this.world.removeHero(id);
     this.state.heroes.delete(id);
-    for (const set of this.seen.values()) set.delete(id);
+    for (const seen of this.seen.values()) seen.heroes.delete(id);
+    this.held.delete(id);
     this.statusSig.delete(id);
     this.buffSig.delete(id);
   }
@@ -247,6 +334,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   }
 
   private update(): void {
+    const t0 = performance.now();
     // once the ended state has been synced there is nothing left to do (step() is a no-op too)
     const wasEnded = this.world.phase === 'ended' && this.state.phase === 'ended';
     this.world.step();
@@ -262,43 +350,125 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     this.syncUnits();
     this.syncProjectiles();
     this.syncZones();
+    const tv = performance.now();
     this.syncViews();
+    this.lastSyncViewsMs = performance.now() - tv;
     // Patch first, then the tick's events: a client never gets e.g. a death event before the state
     // that shows it (the regular patch interval keeps running; extra patches without changes send nothing).
     this.broadcastPatch();
-    for (const e of this.world.drainEvents()) {
+    this.sendEvents(this.world.drainEvents());
+    this.lastUpdateMs = performance.now() - t0;
+  }
+
+  /**
+   * Sends the tick's events. `onlyTo` events go to their hero's client; the others only to the
+   * clients whose team may see them (eventVisibleTo), so events never reveal a unit hidden by fog,
+   * bush or stealth.
+   */
+  private sendEvents(events: SimEvent[]): void {
+    for (const e of events) {
       if (e.onlyTo) {
         const sid = e.onlyTo.startsWith('hero_') ? e.onlyTo.slice(5) : e.onlyTo;
         this.clients.getById(sid)?.send(e.type, e.data);
-      } else this.broadcast(e.type, e.data);
+        continue;
+      }
+      const blue = this.eventVisibleTo('blue', e);
+      const red = this.eventVisibleTo('red', e);
+      if (blue && red) {
+        this.broadcast(e.type, e.data);
+        continue;
+      }
+      if (!blue && !red) continue;
+      for (const client of this.clients) {
+        const team = this.teamOf(client.sessionId);
+        if ((team === 'blue' && blue) || (team === 'red' && red)) client.send(e.type, e.data);
+      }
     }
   }
 
   /**
-   * Per-client visibility of hero positions (x / y / facing carry HERO_POS_TAG): a client sees its
-   * own team always, enemies unless they are stealthed. Hidden enemies keep their entry in
-   * state.heroes (name, hp, K/D/A...) but their position fields are withheld from that client.
-   * M5 (fog of war) extends the rule here.
+   * Event filter (fog of war). Positionless match events (hero / structure deaths for the kill feed,
+   * respawn at the fountain, level up, announce, game over) go to everyone. Damage / heal: the team
+   * must see the target. Death of a minion / monster / summon / herald: seen now or last tick.
+   * castFx: the team sees the caster, or (caster not stealthed) the effect origin `from`.
+   */
+  eventVisibleTo(team: Team, e: SimEvent): boolean {
+    const v = this.world.vision;
+    switch (e.type) {
+      case 'damage':
+      case 'heal': {
+        const d = e.data as ServerEvents['damage'] | ServerEvents['heal'];
+        return v.canSeeId(team, d.targetId, this.world, { x: d.x, y: d.y });
+      }
+      case 'death': {
+        const d = e.data as ServerEvents['death'];
+        if (d.unitKind === 'hero' || d.unitKind === 'tower' || d.unitKind === 'nexus') return true;
+        return v.canSeeId(team, d.unitId, this.world);
+      }
+      case 'castFx': {
+        const d = e.data as ServerEvents['castFx'];
+        const caster = this.world.getUnit(d.casterId);
+        if (caster && v.canSeeUnit(team, caster)) return true;
+        if (caster && hasStatus(caster, 'stealth')) return false;
+        return v.canSeePoint(team, d.from.x, d.from.y);
+      }
+      default:
+        return true;
+    }
+  }
+
+  private teamOf(sessionId: string): Team | undefined {
+    return this.world.heroes.get(heroIdOf(sessionId))?.team;
+  }
+
+  /**
+   * Fog of war per client (StateView), from world.vision (sim/systems/vision.ts):
+   *  - heroes: always listed (scoreboard); the HERO_POS_TAG fields (position, hp, shield, cast /
+   *    recall...) only while the client's team sees the hero;
+   *  - units (minions, monsters, herald, summons): only while seen; structures always;
+   *  - projectiles: own team's always, others while their point is in vision;
+   *  - zones: own team's always, enemy ones while in vision, `hiddenFromEnemies` never.
+   * A client without a hero sees only what is always visible.
    */
   private syncViews(): void {
+    const v = this.world.vision;
     for (const client of this.clients) {
       const view = client.view;
       const seen = this.seen.get(client.sessionId);
       if (!view || !seen) continue;
-      const team = this.world.heroes.get(heroIdOf(client.sessionId))?.team;
+      const team = this.teamOf(client.sessionId);
       for (const sim of this.world.heroes.values()) {
         const hs = this.state.heroes.get(sim.id);
         if (!hs) continue;
-        const visible = sim.team === team || !hasStatus(sim, 'stealth');
-        if (visible === seen.has(sim.id)) continue;
+        const visible = team !== undefined && v.canSeeUnit(team, sim);
+        if (visible === seen.heroes.has(sim.id)) continue;
         if (visible) {
           view.add(hs, HERO_POS_TAG);
-          seen.add(sim.id);
+          seen.heroes.add(sim.id);
         } else {
           view.remove(hs, HERO_POS_TAG);
-          seen.delete(sim.id);
+          seen.heroes.delete(sim.id);
         }
       }
+      for (const [id, us] of this.state.units) {
+        const u = this.world.getUnit(id);
+        const visible = !!u && (u.kind === 'tower' || u.kind === 'nexus' || (team !== undefined && v.canSeeUnit(team, u)));
+        toggle(view, seen.units, id, us, visible);
+      }
+      for (const id of seen.units) if (!this.state.units.has(id)) seen.units.delete(id);
+      for (const [id, ps] of this.state.projectiles) {
+        const p = this.world.projectiles.get(id) ?? this.world.skillShots.get(id);
+        const visible = team !== undefined && !!p && (p.team === team || v.canSeePoint(team, p.x, p.y));
+        toggle(view, seen.projectiles, id, ps, visible);
+      }
+      for (const id of seen.projectiles) if (!this.state.projectiles.has(id)) seen.projectiles.delete(id);
+      for (const [id, zs] of this.state.zones) {
+        const z = this.world.zones.get(id);
+        const visible =
+          team !== undefined && !!z && (z.team === team || (!z.action.hiddenFromEnemies && v.canSeePoint(team, z.x, z.y, zoneExtent(z))));
+        toggle(view, seen.zones, id, zs, visible);
+      }
+      for (const id of seen.zones) if (!this.state.zones.has(id)) seen.zones.delete(id);
     }
   }
 
@@ -325,6 +495,14 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     hero.castingUntil = sim.casting ? sim.casting.endsAt : 0;
     hero.castingSlot = sim.casting ? sim.casting.slot : 0;
     hero.channelUntil = sim.channel ? sim.channel.endsAt : 0;
+    hero.cs = sim.cs;
+    hero.recallStartAt = sim.recall ? sim.recall.startedAt : 0;
+    hero.recallEndsAt = sim.recall ? sim.recall.endsAt : 0;
+    for (let i = 0; i < sim.items.length; i++) {
+      const id = sim.items[i] ?? '';
+      if (i >= hero.items.length) hero.items.push(id);
+      else if (hero.items[i] !== id) hero.items[i] = id;
+    }
   }
 
   private syncUnitFields(u: UnitState | HeroState, sim: SimUnit): void {
@@ -477,6 +655,24 @@ export function defaultHeroId(joinIndex: number): string {
 
 export function heroIdOf(sessionId: string): string {
   return `hero_${sessionId}`;
+}
+
+/** Adds / removes one gated collection item to / from a client view when its visibility changed. */
+function toggle(view: StateView, seen: Set<string>, id: string, item: UnitState | ProjectileState | ZoneState, visible: boolean): void {
+  if (visible === seen.has(id)) return;
+  if (visible) {
+    view.add(item);
+    seen.add(id);
+  } else {
+    view.remove(item);
+    seen.delete(id);
+  }
+}
+
+/** How far a zone reaches from its center (vision test: any part may be in sight). */
+function zoneExtent(z: SimZone): number {
+  const shape = z.action.shape;
+  return shape.type === 'circle' ? shape.radius : Math.hypot(shape.length, shape.width); // rect: origin may be an end
 }
 
 function syncZone(zs: ZoneState, z: SimZone): void {

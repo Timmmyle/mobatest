@@ -31,7 +31,7 @@ import { extractFrame, type HeroFrame, type ServerFrame, type StateLike } from '
 import { InterpolationSet, ServerClock } from './interpolation';
 import { DelayLine, lagFromQuery, type LagSettings } from './lag';
 import { LocalPredictor } from './prediction';
-import type { DevCommands, EntityView, GameNet, HeroView, ProjectileView, Snapshot } from './types';
+import type { ConnState, DevCommands, EntityView, GameNet, HeroView, ProjectileView, Snapshot } from './types';
 
 export interface NetOptions {
   /** Override the server URL (default: serverUrl()). */
@@ -42,11 +42,21 @@ export interface NetOptions {
   maps?: readonly MapDef[];
 }
 
-type ConnState = 'connected' | 'reconnecting' | 'closed';
 const EMPTY_SNAPSHOT: Snapshot = { timeMs: 0, phase: 'waiting', winner: '', local: null, heroes: [], units: [], zones: [], projectiles: [] };
 /** If the send loop falls this many steps behind (background tab), skip instead of bursting. */
 const MAX_CATCHUP_STEPS = 3;
 const PING_INTERVAL_MS = 2000;
+/**
+ * While playing the server patches every tick: no state for this long means a dead / half-open
+ * socket. net/ then drops the socket itself so the SDK reconnects (or reports 'closed').
+ */
+export const STALL_MS = 6000;
+/**
+ * SDK auto-reconnection, tuned to cover the server hold (RECONNECT_HOLD_MS = 60s): backoff
+ * 2^n × 100ms capped at 3s → ~25 tries ≈ 65s. The server answers a token for a room that no longer
+ * exists (server restarted) with FAILED_TO_RECONNECT → 'closed' right away.
+ */
+const RECONNECT = { maxRetries: 25, minDelay: 200, maxDelay: 3000, minUptime: 1000 } as const;
 
 /** Pure-ish core, independent from Colyseus: fed frames and local time, produces snapshots. */
 export class NetCore {
@@ -107,6 +117,12 @@ export class NetCore {
     const alive = new Set<string>();
     for (const h of frame.heroes) {
       if (h.sessionId === this.sessionId) {
+        // The server acked a seq we never sent: a bot played our hero while we were disconnected.
+        // Continue above it (lower seqs are refused as stale) and restart prediction.
+        if (h.lastInputSeq > this.seq) {
+          this.seq = h.lastInputSeq;
+          this.predictor.reset();
+        }
         this.predictor.reconcile({ x: h.x, y: h.y }, h.lastInputSeq, moverOf(h), h.dead);
         continue;
       }
@@ -169,6 +185,7 @@ export class NetCore {
       zones: f.zones,
       mapId: f.mapId,
       projectiles,
+      roster: f.roster ?? [],
     };
   }
 
@@ -214,6 +231,10 @@ class ColyseusGameNet implements GameNet {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private nextSendAt = 0;
   private closed = false;
+  private conn: ConnState = 'connected';
+  /** performance.now() of the last state frame (stall watchdog). */
+  private lastFrameAt = performance.now();
+  private lastPhase = '';
 
   constructor(
     private room: Room,
@@ -226,7 +247,11 @@ class ColyseusGameNet implements GameNet {
     this.outgoing = new DelayLine(lag);
     this.incoming = new DelayLine(lag);
 
+    Object.assign(room.reconnection, RECONNECT);
     room.onStateChange((state) => {
+      this.lastFrameAt = performance.now();
+      this.lastPhase = (state as unknown as StateLike).phase;
+      if (this.conn === 'reconnecting' && !room.reconnection.isReconnecting) this.setConn('connected');
       const frame = extractFrame(state as unknown as StateLike, this.sessionId);
       this.incoming.run(() => this.core.onFrame(frame, performance.now()));
     });
@@ -236,7 +261,10 @@ class ColyseusGameNet implements GameNet {
       });
     }
     room.onDrop(() => this.setConn('reconnecting'));
-    room.onReconnect(() => this.setConn('connected'));
+    room.onReconnect(() => {
+      this.lastFrameAt = performance.now();
+      this.setConn('connected');
+    });
     room.onLeave(() => {
       this.stopTimers();
       this.setConn('closed');
@@ -320,8 +348,22 @@ class ColyseusGameNet implements GameNet {
     }
   }
 
+  get connection(): ConnState {
+    return this.conn;
+  }
+
+  /** Stall watchdog (runs with the ping timer). */
+  private checkStall(): void {
+    if (this.closed || this.conn !== 'connected' || this.lastPhase !== 'playing') return;
+    if (performance.now() - this.lastFrameAt < STALL_MS + this.lag.lagMs + this.lag.jitterMs) return;
+    this.setConn('reconnecting');
+    // close without consent: the SDK treats it as a drop and retries with the reconnection token
+    this.room.leave(false).catch(() => {});
+  }
+
   private measurePing(): void {
     if (this.closed) return;
+    this.checkStall();
     try {
       this.room.ping((ms) => {
         const rtt = ms + 2 * this.lag.lagMs + this.lag.jitterMs;
@@ -344,6 +386,9 @@ class ColyseusGameNet implements GameNet {
 
   private setConn(s: ConnState): void {
     if (s === 'closed') this.closed = true;
+    if (this.conn === s) return;
+    if (this.conn === 'closed') return; // final
+    this.conn = s;
     this.connListeners.forEach((cb) => cb(s));
   }
 

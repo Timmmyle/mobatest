@@ -15,10 +15,10 @@ export const WINDUP_FRACTION = 0.3;
 export const MAX_WINDUP_FRACTION = 0.6;
 /** During windup the target may move this far beyond attack range before the attack is cancelled. */
 export const ATTACK_LEASH = 100;
-/** Fountain heal zone radius around BaseDef.fountain. */
-export const FOUNTAIN_RADIUS = 350;
 /** Damage within this window before a hero death counts as an assist. */
 export const ASSIST_WINDOW_MS = 10_000;
+/** TBD (GD silent): assisting heroes split this fraction of HERO_KILL_GOLD evenly (no assist XP). */
+export const ASSIST_GOLD_SHARE = 0.5;
 /** Soft hero separation: fraction of the overlap resolved per tick (split between both). */
 export const SEPARATION_RATE = 0.25;
 /** Soft hero separation: max push per hero per tick (px). */
@@ -115,3 +115,25 @@ export const BOT_ATTACK_RESEND_MS = 200;
 export const BOT_CAST_DELAY_MS = { min: 350, max: 900 } as const;
 /** Minimum enemy minions around a minion before a bot spends a (non-ult) skill on the wave. */
 export const BOT_WAVE_CLEAR_MIN = 3;
+/** A retreating bot recalls (B) only with no visible enemy hero this close (edge distance, px)... */
+export const BOT_RECALL_SAFE_RADIUS = 1000;
+/** ...and when it was not damaged for this long (ms). */
+export const BOT_RECALL_QUIET_MS = 1500;
+/** Time between two shopping decisions (ms). */
+export const BOT_SHOP_INTERVAL_MS = 500;
+/** With full slots a bot replaces its cheapest non-boots item by one costing at least this many times more. */
+export const BOT_UPGRADE_RATIO = 1.5;
+
+// ── Rift Herald (M5, boss reward) ──
+/** Collision radius (client draws heralds 30px). */
+export const HERALD_RADIUS = 30;
+/** Melee windup (ms). */
+export const HERALD_WINDUP_MS = 350;
+/** TBD: herald hits on towers / nexus deal this many times its AD (it exists to push). */
+export const HERALD_STRUCTURE_DAMAGE_MULT = 2;
+
+// ── vision / bushes (M5, fog of war) ──
+/** TBD: an enemy unit closer than this (center distance, px) sees into a bush without standing in it. */
+export const BUSH_REVEAL_RANGE = 100;
+/** TBD: a unit that dealt damage (basic / skill, not dot) is revealed in its bush for this long (ms). */
+export const BUSH_ATTACK_REVEAL_MS = 1000;

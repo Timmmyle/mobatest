@@ -9,21 +9,22 @@
  * Class trait (fighter): a basic attack heals the attacker 3% of its missing HP, applied after
  * the round's damage (so a hero dying this tick is not healed back).
  */
-import { CLASS_TRAITS, mitigate, respawnTimeMs, type HeroClass } from '@rift/shared';
+import { CLASS_TRAITS, HERO_KILL_GOLD, mitigate, respawnTimeMs, type HeroClass } from '@rift/shared';
 import { interruptHero } from '../skills/cast';
 import { healUnit } from '../skills/effects';
 import { fireDeathNearby, fireHooks } from '../skills/hooks';
 import { cancelMotion } from '../skills/motion';
 import type { SimHero, SimNpc, SimSummon, SimUnit } from '../types';
-import { ASSIST_WINDOW_MS } from '../tuning';
+import { ASSIST_GOLD_SHARE, ASSIST_WINDOW_MS } from '../tuning';
 import { hasStatus, isHero, isUntargetable } from '../units';
 import type { World } from '../World';
 import { clearAttack } from './combat';
 import { onMonsterDamaged, onMonsterDeath } from './jungle';
 import { onMinionDeath } from './minions';
-import { heroKillRewards } from './progression';
+import { grantGold, heroKillRewards } from './progression';
 import { onStructureDestroyed } from './structures';
 import { clearUnitEffects } from './status';
+import { revealAttacker } from './vision';
 import { zoneDeathTriggers } from './zones';
 
 const MAX_ROUNDS = 8;
@@ -44,12 +45,15 @@ function applyRound(world: World): void {
   const queue = world.pendingDamage.splice(0, world.pendingDamage.length);
   const killers = new Map<string, string>();
   const healers: SimHero[] = [];
+  const drains: { hero: SimHero; amount: number }[] = [];
   const victims: SimUnit[] = [];
 
   for (const d of queue) {
     const target = world.getUnit(d.targetId);
     if (!target || target.dead || target.invulnerable || isUntargetable(target)) continue;
     const source = world.getUnit(d.sourceId);
+    // vision: attacking from a bush reveals the attacker for a moment (dots do not)
+    if (source && source.team !== target.team && d.kind !== 'dot') revealAttacker(source, now);
     const resist = d.damageType === 'physical' ? target.stats.armor : d.damageType === 'magic' ? target.stats.mr : 0;
     const amount = d.damageType === 'true' ? d.amount : mitigate(d.amount, resist);
     // shields: soonest-expiring first
@@ -95,6 +99,8 @@ function applyRound(world: World): void {
       },
     });
     if (d.isBasicAttack && isHero(source) && basicAttackHealPct(source.heroClass) > 0) healers.push(source);
+    // lifesteal (items): fraction of the post-mitigation basic-attack damage
+    if (d.isBasicAttack && isHero(source) && source.stats.lifesteal > 0 && amount > 0) drains.push({ hero: source, amount: amount * source.stats.lifesteal });
     if (target.hooks.length && amount > 0 && target.hp > 0) fireHooks(world, target, 'onDamaged', source);
   }
 
@@ -102,6 +108,7 @@ function applyRound(world: World): void {
     if (h.dead || h.hp <= 0) continue;
     healUnit(world, h, (h.stats.maxHp - h.hp) * basicAttackHealPct(h.heroClass));
   }
+  for (const d of drains) if (!d.hero.dead && d.hero.hp > 0) healUnit(world, d.hero, d.amount);
 
   for (const u of victims) {
     if (!u.dead && u.hp <= 0) killUnit(world, u, killers.get(u.id));
@@ -151,6 +158,11 @@ function killHero(world: World, hero: SimHero, killerId: string | undefined): vo
     if (!ally || ally.team === hero.team) continue;
     ally.assists++;
     assistIds.push(id);
+  }
+  // TBD (GD silent): assisting heroes share ASSIST_GOLD_SHARE × HERO_KILL_GOLD evenly; no assist XP.
+  if (assistIds.length) {
+    const each = (HERO_KILL_GOLD * ASSIST_GOLD_SHARE) / assistIds.length;
+    for (const id of assistIds) grantGold(world, world.heroes.get(id)!, each, 'hero');
   }
   hero.damagedBy.clear();
   for (const other of world.heroes.values()) if (other.attackTargetId === hero.id) clearAttack(other);

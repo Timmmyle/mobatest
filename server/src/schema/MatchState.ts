@@ -17,9 +17,12 @@ export const StatusState = schema(
 export type StatusState = SchemaType<typeof StatusState>;
 
 /**
- * View tag of hero position fields (x, y, facing). Each client's StateView holds this tag on a hero
- * only while the client may see that hero: an enemy in stealth (and, from M5, in the fog) is
- * removed, so its position is never sent to the other team. Non-hero units are not tagged yet.
+ * View tag of the "only while seen" hero fields: position (x, y, facing), hp, shield and the
+ * activity fields (attack target, cast / channel, recall). Each client's StateView holds this tag
+ * on a hero only while the client may see that hero (own team; enemies outside fog / bushes /
+ * stealth, see sim/systems/vision.ts): those fields of a hidden enemy are never sent. The rest
+ * (name, level, K/D/A, cs, items, dead, respawnAt...) stays visible for the scoreboard.
+ * Non-hero units, zones and projectiles are gated per item instead (collections marked .view()).
  */
 export const HERO_POS_TAG = 1;
 
@@ -36,9 +39,9 @@ function unitFields(posTag?: number) {
     y: pos(t.number().default(0)),
     /** Facing angle in radians. */
     facing: pos(t.number().default(0)),
-    hp: t.number().default(0),
+    hp: pos(t.number().default(0)),
     maxHp: t.number().default(0),
-    shield: t.number().default(0),
+    shield: pos(t.number().default(0)),
     dead: t.boolean().default(false),
     statuses: t.array(StatusState),
     /** Collision radius in world px (T1.1). */
@@ -89,15 +92,20 @@ export const HeroState = schema(
     /** Current move speed px/s (T1.1, used by client prediction). */
     moveSpeed: t.number().default(0),
     /** Locked basic-attack target id ('' = none) (T2.1). */
-    attackTargetId: t.string().default(''),
+    attackTargetId: t.string().default('').view(HERO_POS_TAG),
     /** HeroDef id ('' for dev heroes without HeroDef) (T3.1). */
     heroId: t.string().default(''),
     /** Match time when the current cast time ends (0 = not casting) (T3.1). */
-    castingUntil: t.number().default(0),
+    castingUntil: t.number().default(0).view(HERO_POS_TAG),
     /** Slot being cast (0 = none) (T3.1). */
-    castingSlot: t.uint8().default(0),
+    castingSlot: t.uint8().default(0).view(HERO_POS_TAG),
     /** Match time when the current channel ends (0 = not channeling) (T3.1). */
-    channelUntil: t.number().default(0),
+    channelUntil: t.number().default(0).view(HERO_POS_TAG),
+    /** Creep score: minions + jungle monsters last-hit (M5, scoreboard). */
+    cs: t.uint16().default(0),
+    /** Recall (B) channel start / end, match ms; both 0 = not recalling (M5). */
+    recallStartAt: t.number().default(0).view(HERO_POS_TAG),
+    recallEndsAt: t.number().default(0).view(HERO_POS_TAG),
   },
   'HeroState',
 );
@@ -120,7 +128,7 @@ export const ZoneState = schema(
     endsAt: t.number().default(0),
     /** Visual hint (ZoneAction.fx) (T3.1). */
     fx: t.string().default(''),
-    /** ZoneAction.hiddenFromEnemies: enemy clients must not draw it (server-side filtering comes with fog, M5) (T3.1). */
+    /** ZoneAction.hiddenFromEnemies (T3.1). Since M5 such zones are never sent to enemy clients (zones are gated per item). */
     hidden: t.boolean().default(false),
     /** Trap still waiting for its trigger (T3.1). */
     armed: t.boolean().default(false),
@@ -158,13 +166,17 @@ export const MatchState = schema(
     winner: t.string().default(''), // '' | Team
     /** Keyed by hero entity id. */
     heroes: t.map(HeroState),
-    /** Keyed by unit id. */
-    units: t.map(UnitState),
-    zones: t.map(ZoneState),
+    /**
+     * Keyed by unit id. Gated per item (fog of war, M5): a client receives a unit only while its
+     * StateView holds it (MatchRoom.syncViews: own team, structures, enemies / monsters in vision).
+     */
+    units: t.map(UnitState).view(),
+    /** Gated per item like units: enemy zones only in vision, hiddenFromEnemies zones never. */
+    zones: t.map(ZoneState).view(),
     /** MapDef.id of the map in play (T1.1); the client resolves it for prediction. */
     mapId: t.string().default(''),
     /** Projectiles in flight keyed by id (T2.1). */
-    projectiles: t.map(ProjectileState),
+    projectiles: t.map(ProjectileState).view(),
   },
   'MatchState',
 );

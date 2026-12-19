@@ -104,6 +104,11 @@ export interface HeroView extends EntityView {
    * draw it translucent.
    */
   stealthed?: boolean;
+  /** Creep score: minions + jungle monsters last-hit (M5, scoreboard). */
+  cs?: number;
+  /** Recall (B) channel: start / end match ms; 0 / undefined = not recalling (M5, channel bar). */
+  recallStartAt?: number;
+  recallEndsAt?: number;
 }
 
 /** Persistent skill zone to draw. */
@@ -143,14 +148,48 @@ export interface ProjectileView {
   skillId?: string;
 }
 
-/** Everything a frame needs. Only contains what this client is allowed to see (fog filtered server-side). */
+/**
+ * One line of the scoreboard (M5). Every hero of the match, including enemies hidden by fog / bush /
+ * stealth (only their scoreboard data: no position, no HP).
+ */
+export interface RosterEntry {
+  id: string;
+  sessionId: string;
+  name: string;
+  team: Team;
+  heroId: string;
+  level: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  cs: number;
+  items: readonly string[];
+  dead: boolean;
+  respawnAt: number;
+  isBot: boolean;
+  /** False while the player is disconnected (a bot plays the hero for up to RECONNECT_HOLD_MS). */
+  connected: boolean;
+  isLocal: boolean;
+  /** This client currently sees the hero (it is in Snapshot.heroes). */
+  visible: boolean;
+}
+
+/** Connection state of a GameNet (onConnectionChange / GameNet.connection). */
+export type ConnState = 'connected' | 'reconnecting' | 'closed';
+
+/**
+ * Everything a frame needs. Only contains what this client is allowed to see (fog of war filtered
+ * server-side, M5): enemy heroes, minions, monsters, the herald, summons, projectiles and zones
+ * appear / disappear as they enter / leave the team vision (or a bush). Enemy towers / nexus are
+ * always present. Renderers must cope with any entity vanishing and coming back (new id buffers).
+ */
 export interface Snapshot {
   /** Estimated current match time ms (server time + elapsed). Use it for cooldown/respawn countdowns. */
   timeMs: number;
   phase: 'waiting' | 'heroSelect' | 'playing' | 'ended';
   winner: Team | '';
   local: HeroView | null;
-  /** Heroes this client can see. Enemies whose position the server withholds (stealth; fog in M5) are absent. */
+  /** Heroes this client can see. Enemies the server hides (fog, bush, stealth) are absent: see `roster`. */
   heroes: readonly HeroView[];
   units: readonly EntityView[];
   zones: readonly ZoneView[];
@@ -158,6 +197,8 @@ export interface Snapshot {
   mapId?: string;
   /** Projectiles in flight (T2.1), interpolated INTERPOLATION_DELAY_MS in the past like units. */
   projectiles?: readonly ProjectileView[];
+  /** Every hero of the match for the scoreboard / kill feed names, hidden enemies included (M5). */
+  roster?: readonly RosterEntry[];
 }
 
 /** Connected match session. Created by `joinMatch()` (T1.2). */
@@ -188,8 +229,16 @@ export interface GameNet {
 
   /** Subscribe to a server event. Returns an unsubscribe function. */
   on<K extends keyof ServerEvents>(type: K, cb: (event: ServerEvents[K]) => void): () => void;
-  /** Connection lost / reconnecting / reconnected. */
-  onConnectionChange(cb: (state: 'connected' | 'reconnecting' | 'closed') => void): () => void;
+  /**
+   * Connection lost / reconnecting / reconnected (T6.1). 'reconnecting': the socket dropped (or no
+   * state for a few seconds) and net/ retries with the reconnection token for about a minute while the
+   * server keeps the hero (a bot plays it meanwhile). 'closed': for good (leave(), the room no
+   * longer exists e.g. server restarted, or retries exhausted) → show "Mất kết nối" and a way back
+   * to the menu.
+   */
+  onConnectionChange(cb: (state: ConnState) => void): () => void;
+  /** Current connection state (T6.1). */
+  readonly connection?: ConnState;
 
   leave(): Promise<void>;
 

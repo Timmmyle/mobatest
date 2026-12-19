@@ -92,3 +92,34 @@ describe('extractFrame (M4 fields)', () => {
     expect(f.heroes[1]!.stealthed).toBe(false);
   });
 });
+
+describe('extractFrame (M5 fog of war: roster)', () => {
+  it('roster lists every hero, hidden enemies included (no position), with a visible flag', () => {
+    const hero = (id: string, team: string, x: number | undefined) => ({
+      id, kind: 'hero', defId: 'pyra', team, x, y: x, facing: x, hp: x === undefined ? undefined : 100, maxHp: 500, shield: 0, dead: false,
+      statuses: list([]), radius: 20, attackingAt: 0, heroId: 'pyra', isBot: id === 'bot', cs: 7,
+      sessionId: id === 'bot' ? '' : id, name: id, level: 3, xp: 0, gold: 0, skillPoints: 0,
+      skillRanks: list([0, 0, 0]), cooldownEnds: list([0, 0, 0]), items: list(['kiem_han_thach', '']),
+      kills: 2, deaths: 1, assists: 4, respawnAt: 0, lastInputSeq: 0, connected: id !== 'away',
+    });
+    const state = {
+      phase: 'playing', timeMs: 1000, tick: 20, winner: '', mapId: 'rift',
+      heroes: map([hero('me', 'blue', 10), hero('away', 'blue', 20), hero('fogged', 'red', undefined), hero('bot', 'red', 30)]),
+      units: map([]), zones: map([]), projectiles: map([]),
+    } as unknown as StateLike;
+    const f = extractFrame(state, 'me');
+    expect(f.heroes.map((h) => h.id)).toEqual(['me', 'away', 'bot']);
+    expect(f.roster!.map((r) => [r.id, r.visible])).toEqual([
+      ['me', true],
+      ['away', true],
+      ['fogged', false],
+      ['bot', true],
+    ]);
+    const fogged = f.roster!.find((r) => r.id === 'fogged')!;
+    expect(fogged).toMatchObject({ team: 'red', heroId: 'pyra', level: 3, kills: 2, deaths: 1, assists: 4, cs: 7, isLocal: false });
+    expect(fogged.items).toEqual(['kiem_han_thach', '']);
+    expect(f.roster!.find((r) => r.id === 'away')!.connected).toBe(false);
+    expect(f.roster!.find((r) => r.id === 'bot')!.isBot).toBe(true);
+    expect(f.roster!.find((r) => r.id === 'me')!.isLocal).toBe(true);
+  });
+});

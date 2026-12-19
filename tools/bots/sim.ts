@@ -213,6 +213,7 @@ async function main(): Promise<void> {
     const heroes = heroList(b.room);
     b.maxSeen = Math.max(b.maxSeen, heroes.length);
     for (const h of heroes) {
+      if (!Number.isFinite(h.x) || !Number.isFinite(h.y)) continue; // enemy hidden by fog / bush / stealth (M5)
       if (!isWalkableAt(RIFT_MAP, h.x, h.y)) fail(`${b.name}: hero ${h.id} at (${h.x.toFixed(1)},${h.y.toFixed(1)}) on non-walkable tile (tick ${tick})`);
       if (h.hp < 0 || h.hp > h.maxHp + 1e-6) {
         if (hpErrors++ < 5) fail(`${b.name}: hero ${h.id} hp ${h.hp} outside [0, ${h.maxHp}] (tick ${tick})`);
@@ -295,6 +296,7 @@ async function main(): Promise<void> {
         const heroes = heroList(b.room);
         b.maxSeen = Math.max(b.maxSeen, heroes.length);
         for (const h of heroes) {
+          if (!Number.isFinite(h.x) || !Number.isFinite(h.y)) continue; // enemy hidden by fog / bush / stealth (M5)
           if (!isWalkableAt(RIFT_MAP, h.x, h.y)) fail(`${b.name}: hero ${h.id} at (${h.x.toFixed(1)},${h.y.toFixed(1)}) on non-walkable tile (tick ${tick})`);
           if (b.room.sessionId && h.id === `hero_${b.room.sessionId}`) {
             if (b.last) b.travelled += Math.hypot(h.x - b.last.x, h.y - b.last.y);
@@ -374,17 +376,20 @@ function runServerBots(): void {
   let kills = 0;
   let sum = 0;
   let max = 0;
+  let visionSum = 0;
   const ticks = Math.round((SECONDS * 1000) / TICK_MS);
   for (let t = 0; t < ticks && w.phase === 'playing'; t++) {
     w.step();
     sum += w.lastStepMs;
     max = Math.max(max, w.lastStepMs);
+    visionSum += w.lastVisionMs;
     for (const e of w.drainEvents()) {
       if (e.type === 'announce' && e.data.kind === 'towerDestroyed') towers.push(`${(w.timeMs / 60000).toFixed(1)}m ${e.data.targetId}`);
       if (e.type === 'death' && e.data.unitKind === 'hero') kills++;
     }
     for (const h of w.heroes.values()) {
-      if (!isWalkableAt(RIFT_MAP, h.x, h.y)) fail(`${h.id} off walkable ground at ${h.x.toFixed(0)},${h.y.toFixed(0)}`);
+      // Leaps (motion.collide === false) fly over walls by design: only check grounded heroes.
+      if (!(h.motion && !h.motion.collide) && !isWalkableAt(RIFT_MAP, h.x, h.y)) fail(`${h.id} off walkable ground at ${h.x.toFixed(0)},${h.y.toFixed(0)}`);
       if (h.hp < 0 || h.hp > h.stats.maxHp + 1e-6) fail(`${h.id} hp ${h.hp} out of [0, ${h.stats.maxHp}]`);
     }
     if ((t + 1) % 1200 === 0) {
@@ -394,7 +399,7 @@ function runServerBots(): void {
       console.log(`[sim] ${(w.timeMs / 60000).toFixed(0)}m minions=${minions} ${hs}`);
     }
   }
-  console.log(`[sim] ticks=${w.tick} avg=${(sum / Math.max(1, w.tick)).toFixed(3)}ms max=${max.toFixed(2)}ms hero deaths=${kills} waves=${w.waveCount}`);
+  console.log(`[sim] ticks=${w.tick} avg=${(sum / Math.max(1, w.tick)).toFixed(3)}ms max=${max.toFixed(2)}ms hero deaths=${kills} waves=${w.waveCount} vision avg=${((visionSum / Math.max(1, w.tick)) * 1000).toFixed(1)}µs`);
   console.log(`[sim] towers destroyed (${towers.length}): ${towers.join(', ') || 'none'}`);
   console.log(`[sim] phase=${w.phase} winner=${w.winner || '-'}`);
   for (const b of w.bots.values()) console.log(`[sim] ${b.heroId} lane=${b.lane} ${JSON.stringify(b.stats)}`);

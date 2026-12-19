@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
-import type { DeathEvent } from '@rift/shared';
-import type { GameNet, Snapshot } from '../net';
+import { getItem, type DeathEvent, type MapDef, type ShopEvent, type Team } from '@rift/shared';
+import type { ConnState, GameNet, Snapshot } from '../net';
 import { frame } from '../render/frameState';
 import { css, TEAM_COLOR } from '../render/colors';
 import { SkillBar } from './SkillBar';
@@ -9,6 +9,15 @@ import { PauseMenu } from './PauseMenu';
 import { makeButton, type ButtonHandle } from './widgets';
 import { leaveToMenu } from '../scenes/flow';
 import { audioSettings } from '../audio';
+import { HUD_EVENTS } from '../input/HotKeys';
+import { uiState } from '../input/castSettings';
+import { recallProgress } from '../render/recallLogic';
+import { ItemBar } from './ItemBar';
+import { ShopPanel } from './ShopPanel';
+import { Scoreboard } from './Scoreboard';
+import { Minimap } from './Minimap';
+import { nameIndex } from './scoreboardLogic';
+import { shopFailText, sellValue } from './shopLogic';
 
 const FEED_MAX = 5;
 const FEED_LIFE_MS = 6000;
@@ -44,6 +53,18 @@ export class HudScene extends Phaser.Scene {
   private endBtn!: ButtonHandle;
   private levelRing: Phaser.GameObjects.Graphics | null = null;
   private readonly names = new Map<string, { name: string; team: 'blue' | 'red' }>();
+  private map!: MapDef;
+  private items!: ItemBar;
+  private shop!: ShopPanel;
+  private board!: Scoreboard;
+  private minimap!: Minimap;
+  private recallG!: Phaser.GameObjects.Graphics;
+  private recallText!: Phaser.GameObjects.Text;
+  private connShade!: Phaser.GameObjects.Rectangle;
+  private connText!: Phaser.GameObjects.Text;
+  private connBtn!: ButtonHandle;
+  private conn: ConnState = 'connected';
+  private rosterKey = '';
 
   constructor() {
     super('Hud');
@@ -51,6 +72,7 @@ export class HudScene extends Phaser.Scene {
 
   create(): void {
     this.net = this.registry.get('net') as GameNet;
+    this.map = this.registry.get('map') as MapDef;
     const style = { fontFamily: 'monospace', fontSize: '14px', color: '#e5e7eb', stroke: '#000000', strokeThickness: 3 };
     this.text = this.add.text(8, 8, '', style).setScrollFactor(0).setDepth(10);
 
@@ -83,6 +105,27 @@ export class HudScene extends Phaser.Scene {
       }),
     );
     this.bar = new SkillBar(this, this.net);
+    this.shop = new ShopPanel(this, this.net, this.map);
+    this.items = new ItemBar(this, this.map, () => this.shop.toggle(frame.snap?.local ?? null));
+    this.board = new Scoreboard(this);
+    this.minimap = new Minimap(this, this.map, this.scene.get('Game'));
+    this.recallG = this.add.graphics().setDepth(4);
+    this.recallText = this.add.text(0, 0, '', { ...style, fontSize: '14px', color: '#bfdbfe' }).setOrigin(0.5).setDepth(4).setVisible(false);
+    this.connShade = this.add.rectangle(0, 0, 10, 10, 0x000000, 0.7).setOrigin(0, 0).setDepth(12).setVisible(false).setInteractive();
+    this.connText = this.add.text(0, 0, '', { ...style, fontSize: '30px', color: '#fde047', strokeThickness: 6 }).setOrigin(0.5).setDepth(13).setVisible(false);
+    this.connBtn = makeButton(this, 0, 0, 240, 48, 'Về menu', () => leaveToMenu(this), { primary: true, size: 22 });
+    for (const o of [this.connBtn.box, this.connBtn.text]) o.setDepth(13).setVisible(false);
+    this.conn = this.net.connection ?? 'connected';
+    this.offs.push(
+      this.net.onConnectionChange((st) => { this.conn = st; }),
+      this.net.on('shop', (ev) => this.onShop(ev)),
+    );
+    const toggleShop = (): void => { if (!this.endShown()) this.shop.toggle(frame.snap?.local ?? null); };
+    const closeShop = (): void => this.shop.close();
+    const onBoard = (on: boolean): void => this.board.show(on && !this.endShown());
+    this.game.events.on(HUD_EVENTS.toggleShop, toggleShop);
+    this.game.events.on(HUD_EVENTS.closeShop, closeShop);
+    this.game.events.on(HUD_EVENTS.scoreboard, onBoard);
     this.pause = new PauseMenu(this, () => leaveToMenu(this));
     const onTogglePause = (): void => { if (snapshotPhase() !== 'ended') this.pause.toggle(); };
     this.game.events.on('toggle-pause', onTogglePause);
@@ -93,9 +136,71 @@ export class HudScene extends Phaser.Scene {
       for (const o of this.offs) o();
       this.offs = [];
       this.bar.destroy();
+      this.items.destroy();
+      this.shop.destroy();
+      this.board.destroy();
+      this.minimap.destroy();
+      this.game.events.off(HUD_EVENTS.toggleShop, toggleShop);
+      this.game.events.off(HUD_EVENTS.closeShop, closeShop);
+      this.game.events.off(HUD_EVENTS.scoreboard, onBoard);
+      uiState.shopOpen = false;
       this.game.events.off('toggle-pause', onTogglePause);
       this.pause.destroy();
     });
+  }
+
+  private endShown(): boolean {
+    return frame.snap?.phase === 'ended';
+  }
+
+  private onShop(ev: ShopEvent): void {
+    const item = getItem(ev.itemId);
+    const name = item?.name ?? ev.itemId;
+    const text = !ev.ok
+      ? shopFailText(ev.reason)
+      : ev.action === 'buy' ? `Đã mua ${name}` : `Đã bán ${name} (+${sellValue(ev.itemId)} vàng)`;
+    this.items.message(text, ev.ok);
+    this.shop.message(text, ev.ok);
+  }
+
+  /** Kill-feed names come from the roster (covers enemies hidden by fog), then from visible heroes. */
+  private refreshNames(snap: Snapshot | null): void {
+    if (!snap) return;
+    const roster = snap.roster ?? [];
+    const key = roster.map((r) => `${r.id}:${r.name}:${r.isBot ? 1 : 0}`).join('|');
+    if (key !== this.rosterKey) {
+      this.rosterKey = key;
+      for (const [id, v] of nameIndex(roster)) this.names.set(id, { name: v.name, team: v.team });
+    }
+    for (const hero of snap.heroes) if (!this.names.has(hero.id)) this.names.set(hero.id, { name: hero.name, team: hero.team as Team });
+  }
+
+  private updateRecall(snap: Snapshot | null, w: number, h: number): void {
+    const g = this.recallG;
+    g.clear();
+    const me = snap?.local;
+    const p = me && !me.dead && snap ? recallProgress(me.recallStartAt, me.recallEndsAt, snap.timeMs) : -1;
+    this.recallText.setVisible(p >= 0);
+    if (p < 0 || !me || !snap) return;
+    const bw = 240;
+    const x = w / 2 - bw / 2;
+    const y = Math.round(h * 0.6);
+    g.fillStyle(0x000000, 0.75).fillRect(x - 3, y - 3, bw + 6, 18);
+    g.fillStyle(0xbfdbfe, 1).fillRect(x, y, Math.round(bw * p), 12);
+    g.fillStyle(0xffffff, 0.35).fillRect(x, y, Math.round(bw * p), 4);
+    g.lineStyle(2, 0x93c5fd, 1).strokeRect(x - 3, y - 3, bw + 6, 18);
+    const left = Math.max(0, ((me.recallEndsAt ?? 0) - snap.timeMs) / 1000);
+    this.recallText.setPosition(w / 2, y - 14).setText(`Đang về nhà... ${left.toFixed(1)}s (di chuyển / ra chiêu để hủy)`);
+  }
+
+  private updateConn(w: number, h: number): void {
+    const on = this.conn !== 'connected';
+    this.connShade.setVisible(on).setSize(w, h);
+    this.connText.setVisible(on).setPosition(w / 2, h / 2 - 20);
+    const closed = this.conn === 'closed';
+    for (const o of [this.connBtn.box, this.connBtn.text]) o.setVisible(on && closed);
+    if (on) this.connText.setText(closed ? 'Mất kết nối' : 'Đang kết nối lại…');
+    if (on && closed) this.connBtn.setPos(w / 2, h / 2 + 50);
   }
 
   private labelOf(id: string | undefined): { label: string; team: 'blue' | 'red' | null } {
@@ -186,9 +291,15 @@ export class HudScene extends Phaser.Scene {
     const fps = Math.round(this.game.loop.actualFps);
     this.text.setText(`FPS ${fps}  Ping ${Math.round(this.net.pingMs)} ms${audioSettings.data.muted ? '  [Tắt tiếng - M]' : ''}`);
 
-    if (snap) for (const hero of snap.heroes) this.names.set(hero.id, { name: hero.name, team: hero.team as 'blue' | 'red' });
+    this.refreshNames(snap);
 
     this.bar.update(snap, w, h);
+    this.items.update(snap?.local ?? null, w, h);
+    this.shop.update(snap?.local ?? null);
+    this.board.update(snap, w, h);
+    this.minimap.update(snap, w, h);
+    this.updateRecall(snap, w, h);
+    this.updateConn(w, h);
 
     const local = snap?.local;
     const dead = !!local?.dead;

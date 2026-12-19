@@ -140,6 +140,8 @@ export const S2C = {
   castFailed: 'castFailed',
   announce: 'announce',
   gameOver: 'gameOver',
+  /** Result of a buy / sell request (shop). Only sent to the buyer. */
+  shop: 'shop',
 } as const;
 
 /** Damage number / hit flash. Sent to clients that can see the target. */
@@ -223,10 +225,29 @@ export interface CastFailedEvent {
 
 /** Big screen banner (first blood, boss spawned, tower destroyed...). */
 export interface AnnounceEvent {
-  kind: 'firstBlood' | 'kill' | 'towerDestroyed' | 'bossSpawned' | 'bossKilled' | 'buffTaken';
+  kind: 'firstBlood' | 'kill' | 'towerDestroyed' | 'bossSpawned' | 'bossKilled' | 'buffTaken' | 'heraldSpawned';
   team?: Team;
   actorId?: string;
   targetId?: string;
+}
+
+/** Why a buy / sell was refused. */
+export type ShopFailReason = 'unknownItem' | 'gold' | 'slots' | 'range' | 'duplicate' | 'emptySlot';
+
+/**
+ * Result of a `buy` / `sell` request. Only sent to the requesting client. `gold` = gold after the
+ * request. On success the item is already in / out of HeroState.items when this arrives.
+ */
+export interface ShopEvent {
+  heroId: string;
+  action: 'buy' | 'sell';
+  ok: boolean;
+  itemId: string;
+  /** Inventory slot bought into / sold from (−1 when refused before a slot was known). */
+  slot: number;
+  /** Gold after the request. */
+  gold: number;
+  reason?: ShopFailReason;
 }
 
 export interface GameOverEvent {
@@ -246,4 +267,5 @@ export interface ServerEvents {
   castFailed: CastFailedEvent;
   announce: AnnounceEvent;
   gameOver: GameOverEvent;
+  shop: ShopEvent;
 }

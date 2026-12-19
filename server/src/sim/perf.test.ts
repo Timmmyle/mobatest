@@ -90,22 +90,32 @@ describe('performance – lane minions + hero bots (T5.1 / T6.1)', () => {
     // three extra waves right away (48 minions) on top of the regular ones
     for (let i = 0; i < 3; i++) spawnWave(w);
     const samples: number[] = [];
+    const vision: number[] = [];
     let maxMinions = 0;
+    let maxUnits = 0;
     for (let t = 0; t < 1600; t++) {
       w.step();
       w.drainEvents();
       let minions = 0;
       for (const n of w.npcs.values()) if (n.kind === 'minion') minions++;
       maxMinions = Math.max(maxMinions, minions);
-      if (t >= 50 && minions >= 30) samples.push(w.lastStepMs);
+      maxUnits = Math.max(maxUnits, w.npcs.size + w.heroes.size + w.summons.size);
+      if (t >= 50 && minions >= 30) {
+        samples.push(w.lastStepMs);
+        vision.push(w.lastVisionMs);
+      }
     }
     const avg = samples.reduce((a, b) => a + b, 0) / Math.max(1, samples.length);
     const sorted = [...samples].sort((a, b) => a - b);
     const p95 = sorted[Math.floor(sorted.length * 0.95)] ?? 0;
-    console.log(`[perf minions] samples ${samples.length}, max minions ${maxMinions}, avg ${avg.toFixed(3)} ms, p95 ${p95.toFixed(3)} ms`);
+    const vAvg = vision.reduce((a, b) => a + b, 0) / Math.max(1, vision.length);
+    const vMax = Math.max(0, ...vision);
+    console.log(`[perf minions] samples ${samples.length}, max minions ${maxMinions}, max units ${maxUnits}, avg ${avg.toFixed(3)} ms, p95 ${p95.toFixed(3)} ms`);
+    console.log(`[perf vision] avg ${(vAvg * 1000).toFixed(1)} µs, max ${(vMax * 1000).toFixed(1)} µs per tick (both teams)`);
     expect(maxMinions).toBeGreaterThanOrEqual(40);
     expect(samples.length).toBeGreaterThan(200);
     expect(avg).toBeLessThan(2);
+    expect(vAvg).toBeLessThan(0.3); // vision (system 14) stays a small part of the tick
     expect(p95).toBeLessThan(5);
   });
 });

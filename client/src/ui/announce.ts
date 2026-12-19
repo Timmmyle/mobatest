@@ -27,6 +27,8 @@ export function bannerFor(ev: AnnounceEvent, myTeam: string | null, nameOf: (id:
       const who = nameOf(ev.actorId);
       return ally ? { text: `${who} nhận ${buff}`, color: '#93c5fd' } : { text: `Địch (${who}) nhận ${buff}`, color: '#fca5a5' };
     }
+    case 'heraldSpawned':
+      return ally ? { text: 'Sứ Giả của phe ta xuất hiện!', color: '#93c5fd' } : { text: 'Sứ Giả của địch xuất hiện!', color: '#fca5a5' };
     case 'firstBlood':
       return { text: 'Máu đầu tiên!', color: '#fca5a5' };
     default:

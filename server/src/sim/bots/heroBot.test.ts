@@ -6,7 +6,8 @@ import { FOUNTAIN_HEAL_PCT_PER_SEC, HEROES, RIFT_MAP, TICK_MS, isWalkableAt, typ
 import type { SimEvent } from '../types';
 import { describe, expect, it } from 'vitest';
 import { ofType } from '../fixtures/skillKit';
-import { BOT_RESUME_HP, FOUNTAIN_RADIUS } from '../tuning';
+import { FOUNTAIN_RADIUS } from '@rift/shared';
+import { BOT_RESUME_HP } from '../tuning';
 import { World } from '../World';
 import { skillPlan } from './heroBot';
 import { project } from './nav';
@@ -87,7 +88,7 @@ describe('hero bot', () => {
     }
   });
 
-  it('retreats to the fountain below 30% HP, heals, then walks back to its lane', () => {
+  it('retreats to the fountain below 30% HP (recall when nobody is around), heals, then walks back to its lane', () => {
     const w = riftWorld({ minions: false, camps: false });
     const h = w.addHero({ id: 'b', team: 'blue', heroId: HERO_IDS[1]! });
     const bot = w.addBot(h.id);
@@ -101,7 +102,9 @@ describe('hero bot', () => {
     const f = RIFT_MAP.bases.blue.fountain;
     const d0 = Math.hypot(h.x - f.x, h.y - f.y);
     run(w, 40);
-    expect(Math.hypot(h.x - f.x, h.y - f.y)).toBeLessThan(d0 - 300);
+    // no enemy around: it recalls (B) instead of walking (M5)
+    expect(h.recall).not.toBeNull();
+    expect(Math.hypot(h.x - f.x, h.y - f.y)).toBeCloseTo(d0, 0);
     // reaches the fountain and heals
     let reached = false;
     for (let i = 0; i < 1200 && !reached; i++) {
