@@ -120,7 +120,7 @@ describe('G2 attack speed and range per class', () => {
 });
 
 describe('G2 respawn time', () => {
-  // GD §4: respawn = 6s + 2s × level
+  // GD §4: respawn = 6s + 1.5s × level
   for (const level of [1, 4, 7, 10]) {
     it(`level ${level} hero respawns exactly ${6 + 2 * level}s after death`, () => {
       const { w, a, b } = pair('fighter', 'fighter');
@@ -137,14 +137,14 @@ describe('G2 respawn time', () => {
       }
       expect(deathAt).toBeGreaterThanOrEqual(0);
       expect(b.dead).toBe(true);
-      expect(b.respawnAt - deathAt).toBe((6 + 2 * level) * 1000);
-      expect(respawnTimeMs(level)).toBe((6 + 2 * level) * 1000);
+      expect(b.respawnAt - deathAt).toBe((6 + 1.5 * level) * 1000);
+      expect(respawnTimeMs(level)).toBe((6 + 1.5 * level) * 1000);
       let respawnTick = -1;
       for (let i = 0; i < 20 * 40 && respawnTick < 0; i++) {
         w.step();
         if (w.drainEvents().some((e) => e.type === 'respawn')) respawnTick = w.timeMs - TICK_MS;
       }
-      expect(respawnTick - deathAt).toBe((6 + 2 * level) * 1000);
+      expect(respawnTick - deathAt).toBe((6 + 1.5 * level) * 1000);
       expect(b.dead).toBe(false);
     });
   }

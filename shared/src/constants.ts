@@ -25,7 +25,8 @@ export const DEFAULT_SERVER_PORT = 2567;
 export const CLIENT_DEV_PORT = 5173;
 /** Colyseus room name of a match. */
 export const ROOM_MATCH = 'match';
-export const TEAM_SIZE = 3;
+/** 5v5 (GAME_DESIGN §7): more heroes per lane = more fights, faster matches. */
+export const TEAM_SIZE = 5;
 export const MAX_PLAYERS = TEAM_SIZE * 2;
 /** Client renders other entities this far in the past (GAME_DESIGN §7). */
 export const INTERPOLATION_DELAY_MS = 100;
@@ -58,6 +59,11 @@ export const SKILL_POINTS_PER_LEVEL = 1;
 export const MINION_XP = { melee: 60, ranged: 30 } as const;
 /** Minion XP is split among allied heroes within this radius of the dying minion. */
 export const XP_SHARE_RADIUS = 1400;
+/**
+ * Shared lane XP bonus (5v5 pace): split between n heroes, the pool grows by this per extra hero
+ * (2 heroes get 62.5% each instead of 50%), so sharing a lane does not slow levels down much.
+ */
+export const XP_SHARE_BONUS_PER_HERO = 0.25;
 /** Jungle monster XP range per camp (content picks inside it). */
 export const JUNGLE_XP_RANGE = { min: 80, max: 150 } as const;
 /** Boss XP, given to every hero of the killing team. */
@@ -85,7 +91,7 @@ export const MAX_CDR = 0.4;
 // ── Death ────────────────────────────────────────────────────────────────────
 /** Respawn = BASE + PER_LEVEL × level (ms). */
 export const RESPAWN_BASE_MS = 6_000;
-export const RESPAWN_PER_LEVEL_MS = 2_000;
+export const RESPAWN_PER_LEVEL_MS = 1_500;
 /** TBD: fountain heal, fraction of max HP per second (not in GAME_DESIGN). */
 export const FOUNTAIN_HEAL_PCT_PER_SEC = 0.1;
 /** TBD (GD silent): fountain heal / shop zone radius around BaseDef.fountain (px). */

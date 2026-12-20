@@ -95,7 +95,7 @@ export interface LobbySetTeamMsg {
   team: Team;
 }
 
-/** Lobby: start the match (host only). `fillBots` = bots take every free seat first (3v3). */
+/** Lobby: start the match (host only). `fillBots` = bots take every free seat first (full teams). */
 export interface LobbyStartMsg {
   fillBots?: boolean;
 }
@@ -143,7 +143,7 @@ export interface JoinOptions {
   /** Dev/testing (T2.1): class stats to use while heroId has no HeroDef (default 'fighter'). */
   devClass?: HeroClass;
   /**
-   * Server-side hero bots (T6.1). `fillBots: true` keeps the match at 3v3 (bots take every free slot);
+   * Server-side hero bots (T6.1). `fillBots: true` keeps the teams full (bots take every free slot);
    * `bots: N` asks for N bots (capped by free slots). Applied when the room is created and when a client
    * joins with it (an existing room can be asked for more bots, never fewer). Real players joining a full
    * room replace a bot.

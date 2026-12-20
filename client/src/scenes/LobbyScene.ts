@@ -84,7 +84,7 @@ export class LobbyScene extends Phaser.Scene {
     // Two team columns.
     const colW = Math.min(380, Math.floor((w - 80) / 2));
     const top = 160;
-    const rowH = 46;
+    const rowH = 38;
     (['blue', 'red'] as const).forEach((team, i) => {
       const x = cx + (i === 0 ? -1 : 1) * (colW / 2 + 12);
       const members = roster.filter((r) => r.team === team);

@@ -86,14 +86,14 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   private buffSig = new Map<string, string>();
   /** Players joined so far (default hero rotation). */
   private joinCount = 0;
-  /** Server-side bots wanted: 'fill' = keep 3v3, N = up to N bots (JoinOptions.bots / fillBots). */
+  /** Server-side bots wanted: 'fill' = keep teams full, N = up to N bots (JoinOptions.bots / fillBots). */
   private botTarget: number | 'fill' = 0;
   private botSeq = 0;
   /** Per client (sessionId): what its StateView currently holds (fog of war, see syncViews). */
   private seen = new Map<string, Seen>();
   /**
    * Heroes of dropped players waiting for a reconnection (RECONNECT_HOLD_MS): a bot plays them
-   * meanwhile (they are in world.bots but are not counted as bots for the 3v3 fill).
+   * meanwhile (they are in world.bots but are not counted as bots for the fill).
    */
   private held = new Set<string>();
   /** Reconnection window (ms). Tests shorten it; players cannot change it. */
@@ -241,7 +241,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     this.syncViews();
   }
 
-  /** Left for good (leave(), or the reconnection hold expired): a bot takes the hero over (keeps 3v3). */
+  /** Left for good (leave(), or the reconnection hold expired): a bot takes the hero over (keeps teams full). */
   override onLeave(client: Client): void {
     const id = heroIdOf(client.sessionId);
     this.seen.delete(client.sessionId);

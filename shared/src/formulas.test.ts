@@ -87,9 +87,9 @@ describe('levelFromXp / xpToNextLevel', () => {
 });
 
 describe('respawnTimeMs', () => {
-  it('is 6s + 2s × level', () => {
-    expect(respawnTimeMs(1)).toBe(8000);
-    expect(respawnTimeMs(10)).toBe(26000);
+  it('is 6s + 1.5s × level', () => {
+    expect(respawnTimeMs(1)).toBe(7500);
+    expect(respawnTimeMs(10)).toBe(21000);
   });
 });
 

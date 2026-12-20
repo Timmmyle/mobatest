@@ -77,8 +77,8 @@ describe('progression – XP and levels', () => {
     put(a2, 400, 300);
     put(a3, 300 + 2000, 300);
     shareXpNear(w, 'blue', { ...a, x: 350, y: 300 }, 60);
-    expect(a.xp).toBe(30);
-    expect(a2.xp).toBe(30);
+    expect(a.xp).toBe(37.5);
+    expect(a2.xp).toBe(37.5);
     expect(a3.xp).toBe(0);
   });
 });

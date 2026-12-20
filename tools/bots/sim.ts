@@ -1,5 +1,5 @@
 /*
- * Headless bot simulation: npm run sim -- --bots 6 --seconds 60 [--url ws://host:port] [--seed N]
+ * Headless bot simulation: npm run sim -- --bots 10 --seconds 60 [--url ws://host:port] [--seed N]
  * Without --url an in-process game server is started on an ephemeral port.
  *
  * Default mode (random walk) checks: no errors / no unexpected disconnects, every observed hero position on a
@@ -16,13 +16,13 @@
  *   Extra checks: skill damage events (source 'skill') and castFx events (slot 1-3) observed, every bot learned skills,
  *   no unexpected castFailed reason ('dead'/'busy'/'cooldown' are tolerated), death observed, hp in [0, maxHp].
  *
- * Server-bot mode (T5.1 / T6.1): npm run sim -- --mode bots --bots 6 --seconds 600 [--seed N]
+ * Server-bot mode (T5.1 / T6.1): npm run sim -- --mode bots --bots 10 --seconds 600 [--seed N]
  *   No network: an in-process sim World on RIFT_MAP with N server-side hero bots (alternating teams) plus
  *   lane minions, towers and jungle. Prints per-minute progress, tick timings and a final summary
  *   (kills, towers destroyed, winner). Fails on exceptions, heroes off walkable ground or HP out of range.
  */
 import { Client, type Room } from '@colyseus/sdk';
-import { C2S, HEROES, RIFT_MAP, ROOM_MATCH, S2C, TICK_MS, isWalkableAt, type HeroClass, type HeroDef, type InputMsg } from '@rift/shared';
+import { C2S, HEROES, MAX_PLAYERS, RIFT_MAP, ROOM_MATCH, S2C, TICK_MS, isWalkableAt, type HeroClass, type HeroDef, type InputMsg } from '@rift/shared';
 import { World } from '../../server/src/sim';
 import { createGameServer } from '../../server/src/app';
 
@@ -367,7 +367,7 @@ async function main(): Promise<void> {
 function runServerBots(): void {
   const w = new World({ map: RIFT_MAP, seed: SEED, heroDefs: HEROES as Readonly<Record<string, HeroDef>> });
   const ids = Object.keys(HEROES).sort();
-  for (let i = 0; i < Math.min(N, 6); i++) {
+  for (let i = 0; i < Math.min(N, MAX_PLAYERS); i++) {
     const team = i % 2 === 0 ? 'blue' : 'red';
     const h = w.addHero({ id: `bot_${i}`, team, heroId: ids[Math.floor(i / 2) % ids.length]!, name: `Bot ${i}` });
     w.addBot(h.id);

@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ColyseusTestServer } from '@colyseus/testing';
-import { HEROES, MAX_PLAYERS, ROOM_MATCH } from '@rift/shared';
+import { HEROES, MAX_PLAYERS, ROOM_MATCH, TEAM_SIZE } from '@rift/shared';
 import { createGameServer } from '../src/app';
 import { heroIdOf, type MatchRoom } from '../src/rooms/MatchRoom';
 
@@ -30,12 +30,12 @@ describe('MatchRoom bots and minions', () => {
     };
   };
 
-  it('fillBots keeps the match 3v3; players take bot seats; leaving players are replaced', async () => {
+  it('fillBots keeps the teams full; players take bot seats; leaving players are replaced', async () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { seed: 4, fillBots: true });
     const a = await colyseus.connectTo(room, { name: 'A', team: 'red' });
     a.onMessage('*', () => {});
     await room.waitForNextPatch();
-    expect(counts(room)).toEqual({ total: MAX_PLAYERS, bots: MAX_PLAYERS - 1, blue: 3, red: 3 });
+    expect(counts(room)).toEqual({ total: MAX_PLAYERS, bots: MAX_PLAYERS - 1, blue: TEAM_SIZE, red: TEAM_SIZE });
     expect(room.state.heroes.get(heroIdOf(a.sessionId))!.team).toBe('red');
     const bot = [...room.state.heroes.values()].find((h) => h.isBot)!;
     expect(bot.name).toBe(HEROES[bot.heroId]?.name);
@@ -45,12 +45,12 @@ describe('MatchRoom bots and minions', () => {
     const b = await colyseus.connectTo(room, { name: 'B', team: 'red' });
     b.onMessage('*', () => {});
     await room.waitForNextPatch();
-    expect(counts(room)).toEqual({ total: MAX_PLAYERS, bots: MAX_PLAYERS - 2, blue: 3, red: 3 });
+    expect(counts(room)).toEqual({ total: MAX_PLAYERS, bots: MAX_PLAYERS - 2, blue: TEAM_SIZE, red: TEAM_SIZE });
     expect(room.state.heroes.get(heroIdOf(b.sessionId))!.team).toBe('red');
 
     await b.leave();
     for (let i = 0; i < 3; i++) await room.waitForNextPatch();
-    expect(counts(room)).toEqual({ total: MAX_PLAYERS, bots: MAX_PLAYERS - 1, blue: 3, red: 3 });
+    expect(counts(room)).toEqual({ total: MAX_PLAYERS, bots: MAX_PLAYERS - 1, blue: TEAM_SIZE, red: TEAM_SIZE });
   });
 
   it('bots: N adds N bots; a later join can ask an existing room for bots; bots play through the sim', async () => {

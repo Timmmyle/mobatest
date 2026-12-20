@@ -97,7 +97,7 @@ export class MenuScene extends Phaser.Scene {
     this.title = this.add
       .text(cx, top + 30, 'RIFT CLASH', { fontFamily: FONT, fontSize: `${Math.min(84, Math.floor(w / 9))}px`, fontStyle: 'bold', color: '#fde047', stroke: '#3b1d6e', strokeThickness: 10 })
       .setOrigin(0.5);
-    const sub = label(this, cx, top + 100, 'Đấu trường 3 chọi 3 trong Vết Nứt giữa năm thế giới', 16, '#c4b5fd');
+    const sub = label(this, cx, top + 100, 'Đấu trường 5 chọi 5 trong Vết Nứt giữa năm thế giới', 16, '#c4b5fd');
     root.add([this.title, sub]);
 
     const by = top + 175;

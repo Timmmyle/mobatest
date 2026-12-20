@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CLASS_BASE_STATS, RIFT_MAP, TILE, circleHitsWall, type InputMsg } from '@rift/shared';
+import { CLASS_BASE_STATS, RIFT_MAP, TEAM_SIZE, TILE, circleHitsWall, type InputMsg } from '@rift/shared';
 import { TEST_MAP, tileCenter } from './fixtures/testMap';
 import { INPUT_BUDGET_CAP_MS, MAX_INPUT_QUEUE } from './systems/input';
 import { World } from './World';
@@ -17,9 +17,9 @@ function input(seq: number, mx: number, my: number, aim = { x: 0, y: 0 }): Input
 }
 
 describe('World – spawn', () => {
-  it('spawns heroes at their team spawn points, 3 per team, outside walls', () => {
+  it('spawns heroes at their team spawn points, a full team each, outside walls', () => {
     const w = makeWorld();
-    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const ids = Array.from({ length: TEAM_SIZE * 2 }, (_, i) => `h${i}`);
     ids.forEach((id, i) => w.addHero({ id, team: i % 2 === 0 ? 'blue' : 'red' }));
     const blue = [...w.heroes.values()].filter((h) => h.team === 'blue');
     expect(blue.map((h) => ({ x: h.x, y: h.y }))).toEqual(TEST_MAP.bases.blue.heroSpawns);

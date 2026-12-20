@@ -1,4 +1,4 @@
-# Rift Clash – MOBA 2D pixel art, 3v3 online trên web
+# Rift Clash – MOBA 2D pixel art, 5v5 online trên web
 
 - Thiết kế game (nguồn sự thật): `docs/GAME_DESIGN.md`
 - Kế hoạch, task, phạm vi agent: `docs/PLAN.md`

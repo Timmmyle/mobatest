@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAP_COLS, MAP_ROWS, TILE } from '../constants';
+import { MAP_COLS, MAP_ROWS, TEAM_SIZE, TILE } from '../constants';
 import type { Vec2 } from '../types/common';
 import { RIFT_COLLISION, RIFT_MAP, buildCollision, isWalkableAt, mirrorPoint } from './index';
 
@@ -171,7 +171,7 @@ describe('points are on walkable ground', () => {
       for (const p of [b.nexus, b.fountain, ...b.heroSpawns, b.minionSpawn.top, b.minionSpawn.bot]) {
         expect(walkable(p)).toBe(true);
       }
-      expect(b.heroSpawns).toHaveLength(3);
+      expect(b.heroSpawns).toHaveLength(TEAM_SIZE);
     }
     for (const t of M.towers) expect(walkable(t.pos)).toBe(true);
     for (const c of M.camps) {

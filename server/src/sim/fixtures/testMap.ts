@@ -44,13 +44,13 @@ export const TEST_MAP: MapDef = {
     blue: {
       nexus: tileCenter(3, 16),
       fountain: tileCenter(2, 17),
-      heroSpawns: [tileCenter(2, 15), tileCenter(3, 17), tileCenter(4, 16)],
+      heroSpawns: [tileCenter(2, 15), tileCenter(3, 17), tileCenter(4, 16), tileCenter(5, 17), tileCenter(1, 15)],
       minionSpawn: { top: tileCenter(3, 13), bot: tileCenter(6, 16) },
     },
     red: {
       nexus: tileCenter(26, 3),
       fountain: tileCenter(27, 2),
-      heroSpawns: [tileCenter(27, 4), tileCenter(26, 2), tileCenter(25, 3)],
+      heroSpawns: [tileCenter(27, 4), tileCenter(26, 2), tileCenter(25, 3), tileCenter(24, 2), tileCenter(28, 4)],
       minionSpawn: { top: tileCenter(23, 3), bot: tileCenter(26, 6) },
     },
   },

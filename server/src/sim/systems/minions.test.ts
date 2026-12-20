@@ -211,8 +211,8 @@ describe('minion rewards', () => {
     const gold = ofType(events, 'gold').filter((e) => e.data.reason === 'minion');
     expect(gold).toEqual([{ type: 'gold', data: { heroId: 'k', amount: MINION_GOLD.melee, reason: 'minion' }, onlyTo: 'k' }]);
     expect(killer.gold - goldBefore).toBeGreaterThanOrEqual(MINION_GOLD.melee);
-    expect(killer.xp - xpBefore[0]!).toBeCloseTo(MINION_XP.melee / 2, 6);
-    expect(near.xp - xpBefore[1]!).toBeCloseTo(MINION_XP.melee / 2, 6);
+    expect(killer.xp - xpBefore[0]!).toBeCloseTo((MINION_XP.melee * 1.25) / 2, 6);
+    expect(near.xp - xpBefore[1]!).toBeCloseTo((MINION_XP.melee * 1.25) / 2, 6);
     expect(far.xp - xpBefore[2]!).toBe(0);
     expect(enemy.xp - xpBefore[3]!).toBe(0);
     const death = ofType(events, 'death').find((e) => e.data.unitId === m.id)!;

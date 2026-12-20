@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ColyseusTestServer } from '@colyseus/testing';
 import { matchMaker } from '@colyseus/core';
-import { C2S, MAX_PLAYERS, ROOM_MATCH } from '@rift/shared';
+import { C2S, MAX_PLAYERS, ROOM_MATCH, TEAM_SIZE } from '@rift/shared';
 import { createGameServer } from '../src/app';
 import { heroIdOf, roomCode, type MatchRoom } from '../src/rooms/MatchRoom';
 
@@ -30,7 +30,7 @@ describe('MatchRoom custom room lobby', () => {
     for (let i = 0; i < 50; i++) expect(roomCode()).toMatch(/^[A-HJKMNP-Z2-9]{5}$/);
   });
 
-  it('waits in the lobby; host adds / removes bots, players switch teams; start fills and runs', async () => {
+  it('waits in the lobby; host adds / removes bots, players switch teams; start fills both teams and runs', async () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { lobby: true, mapId: 'test', seed: 7 });
     expect(room.roomId).toMatch(/^[A-Z2-9]{5}$/);
     expect(room.state.phase).toBe('lobby');
@@ -56,18 +56,19 @@ describe('MatchRoom custom room lobby', () => {
     await settle(room);
     expect(heroes(room).filter((h) => h.isBot)).toHaveLength(0);
 
+    // 2 red bots, and fill blue (2 players) up with bots
     host.send(C2S.lobbyAddBot, { team: 'red' });
     host.send(C2S.lobbyAddBot, { team: 'red' });
-    host.send(C2S.lobbyAddBot, { team: 'blue' });
+    for (let i = 2; i < TEAM_SIZE; i++) host.send(C2S.lobbyAddBot, { team: 'blue' });
     await settle(room);
     expect(heroes(room).filter((h) => h.isBot && h.team === 'red')).toHaveLength(2);
-    expect(heroes(room).filter((h) => h.team === 'blue')).toHaveLength(3);
+    expect(heroes(room).filter((h) => h.team === 'blue')).toHaveLength(TEAM_SIZE);
 
     // a full team refuses one more bot
     host.send(C2S.lobbyAddBot, { team: 'blue' });
     host.send(C2S.lobbyRemoveBot, { team: 'red' });
     await settle(room);
-    expect(heroes(room).filter((h) => h.team === 'blue')).toHaveLength(3);
+    expect(heroes(room).filter((h) => h.team === 'blue')).toHaveLength(TEAM_SIZE);
     expect(heroes(room).filter((h) => h.isBot && h.team === 'red')).toHaveLength(1);
 
     // the friend moves to red
@@ -82,7 +83,7 @@ describe('MatchRoom custom room lobby', () => {
     await settle(room, 4);
     expect(room.state.phase).toBe('playing');
     expect(heroes(room)).toHaveLength(MAX_PLAYERS);
-    expect(heroes(room).filter((h) => h.team === 'blue')).toHaveLength(3);
+    expect(heroes(room).filter((h) => h.team === 'blue')).toHaveLength(TEAM_SIZE);
     expect(room.state.tick).toBeGreaterThan(0);
 
     // lobby commands are ignored once playing

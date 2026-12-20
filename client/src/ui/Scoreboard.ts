@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { getItem, ITEM_SLOTS, type Team } from '@rift/shared';
+import { getItem, ITEM_SLOTS, TEAM_SIZE, type Team } from '@rift/shared';
 import type { Snapshot } from '../net';
 import { TEAM_COLOR, css } from '../render/colors';
 import { defOf, heroColor } from '../render/heroInfo';
@@ -8,12 +8,12 @@ import { parseIcon } from './shopLogic';
 import { rowsKey, scoreRow, splitTeams, type ScoreRow } from './scoreboardLogic';
 
 const W = 760;
-const ROW_H = 36;
+const ROW_H = 32;
 const HEAD_H = 28;
 const TEAM_H = 30;
 const PAD = 14;
 const ICON = 26;
-const MAX_ROWS = 3;
+const MAX_ROWS = TEAM_SIZE;
 
 /** Column x offsets from the panel's left edge. */
 const COL = { icon: 22, hero: 44, name: 140, level: 368, kda: 410, cs: 500, items: 560, gold: 700 };

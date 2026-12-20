@@ -1,6 +1,6 @@
 # Rift Clash – Game Design (bản chốt v1)
 
-MOBA 2D top-down, pixel art, 3v3 online trên trình duyệt. Tài liệu này là **nguồn sự thật** cho mọi agent. Muốn đổi thiết kế → sửa file này trước, rồi mới sửa code.
+MOBA 2D top-down, pixel art, 5v5 online trên trình duyệt (trước đây 3v3, đổi sang 5v5 để trận nhanh và nhiều giao tranh hơn). Tài liệu này là **nguồn sự thật** cho mọi agent. Muốn đổi thiết kế → sửa file này trước, rồi mới sửa code.
 
 ---
 
@@ -63,7 +63,7 @@ Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay 
 - **Không mana**, chỉ hồi chiêu.
 - **Cấp 1–10**, mỗi cấp +1 điểm chiêu. Chiêu 1: 4 bậc, chiêu 2: 4 bậc, chiêu 3 (ult): 2 bậc, mở ở cấp 4 và 8. Cấp 1 tự có 1 điểm.
 - XP tích lũy để lên cấp: `[0, 280, 660, 1140, 1720, 2400, 3180, 4060, 5040, 6120]` (cấp 1→10).
-- XP nhận: lính cận 60, lính xa 30 (chia đều tướng phe mình trong bán kính 1400px); quái rừng 80–150; boss 400 cả đội; hạ tướng `150 + 40 × max(0, cấpĐịch − cấpMình)`.
+- XP nhận: lính cận 60, lính xa 30 (chia cho tướng phe mình trong bán kính 1400px; mỗi tướng thêm vào chia +25% tổng XP, ví dụ 2 tướng mỗi người nhận 62.5%); quái rừng 80–150; boss 400 cả đội; hạ tướng `150 + 40 × max(0, cấpĐịch − cấpMình)`.
 - **Vàng**: khởi đầu 500, +2/giây; lính 20 (cận) / 15 (xa) – chỉ người kết liễu; hạ tướng 300; trụ 150 cả đội.
 - **Trang bị**: 16 món, tối đa 3 ô, mua khi ở nhà (bán kính 600px quanh nhà chính). Gồm 4 món hồi máu:
 
@@ -74,7 +74,7 @@ Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay 
 | Giáp Rêu Cổ (đỡ đòn/đấu sĩ) | 2400 | +400 máu, +12 hồi máu/giây; không nhận sát thương 5s → hồi 2% máu tối đa mỗi giây |
 | Nanh Hút Hồn (sát thủ/đấu sĩ) | 1700 | +40 sát thương, +3 hồi máu/giây; hạ gục tướng địch hồi ngay 10% máu tối đa |
 - **Sát thương**: vật lý giảm theo giáp, phép giảm theo kháng phép: `dmg × 100 / (100 + resist)`.
-- **Hồi sinh**: `6s + 2s × cấp`.
+- **Hồi sinh**: `6s + 1.5s × cấp` (cấp 1: 7.5s, cấp 10: 21s).
 - **Đã chốt thêm (M0)**: bán đồ hoàn 50%; giảm hồi chiêu tối đa 40%; suối hồi 10% máu tối đa/giây; đợt lính đầu ở giây 15; trụ và lính đánh 1 phát/giây; trụ nhà dùng chỉ số trụ trong; lính giáp/kháng phép 0; chiêu chọn mục tiêu mà không chỉ định thì lấy địch gần con trỏ nhất trong 120px, không có ai thì không tung và không tính hồi chiêu.
 - **Khống chế**: stun, root, slow, silence, knockback, pull, taunt. Đỡ đòn giảm 15% thời gian khống chế.
 
@@ -100,7 +100,7 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 | Pháp sư | Chiêu trúng tướng giảm 0.5s hồi chiêu các chiêu khác |
 | Xạ thủ | +4% tốc đánh mỗi cấp |
 
-## 5. Bản đồ 3v3
+## 5. Bản đồ 5v5 (2 đường)
 
 - Kích thước ~ 90×60 tile (4320×2880 px). Đối xứng tâm.
 - 2 đường (trên, dưới), mỗi đường 2 trụ mỗi phe + nhà chính có 1 trụ bảo vệ riêng.
@@ -171,12 +171,12 @@ Số liệu sát thương/hồi chiêu chi tiết nằm trong `shared/src/heroes
 
 - Server có thẩm quyền: Node.js + Colyseus, tick **20 Hz** (50ms).
 - Client gửi input, server tính, gửi state. Client nội suy thực thể khác (trễ 100ms), đoán trước di chuyển của chính mình và đối chiếu lại.
-- Sảnh → phòng 6 chỗ → chọn tướng (không trùng trong đội, 30s) → trận. Bot lấp chỗ trống.
-- Menu có 3 cách chơi: **Chơi với bot** (phòng riêng, bot lấp đủ 3v3), **Chơi online** (phòng chung, không bot), **Chơi cùng bạn** (phòng riêng có mã).
+- Sảnh → phòng 10 chỗ (5v5) → chọn tướng (không trùng trong đội, 30s) → trận. Bot lấp chỗ trống.
+- Menu có 3 cách chơi: **Chơi với bot** (phòng riêng, bot lấp đủ 5v5), **Chơi online** (phòng chung, không bot), **Chơi cùng bạn** (phòng riêng có mã).
 - **Chơi cùng bạn:** người tạo phòng là chủ phòng và nhận mã 5 ký tự (chữ in hoa và số, bỏ các ký tự dễ nhầm 0/O, 1/I/L). Bạn bè nhập mã để vào. Ở phòng chờ:
   - Chủ phòng thêm hoặc bớt bot cho từng đội.
   - Mỗi người tự chuyển đội. Nếu đội kia đủ người thì không chuyển được; nếu đội kia đầy nhưng có bot, bot đó đổi chỗ với mình.
-  - Chủ phòng bấm **Bắt đầu**. Có thể bật "bot lấp chỗ trống" để đủ 3v3.
+  - Chủ phòng bấm **Bắt đầu**. Có thể bật "bot lấp chỗ trống" để đủ 5v5.
   - Chủ phòng rời đi thì người còn lại kế tiếp làm chủ phòng.
   - Trận đã bắt đầu thì bạn bè vẫn vào được bằng mã và thay chỗ một bot.
 - Mất kết nối: giữ chỗ 60s.

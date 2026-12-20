@@ -4,6 +4,7 @@ import {
   C2S,
   HEROES,
   MAX_PLAYERS,
+  TEAM_SIZE,
   ROOM_MATCH,
   S2C,
   TILE,
@@ -27,17 +28,17 @@ describe('MatchRoom', () => {
     await colyseus.shutdown();
   });
 
-  it('accepts 6 clients, balances teams, spawns at team spawns and ticks', async () => {
+  it('accepts MAX_PLAYERS clients, balances teams, spawns at team spawns and ticks', async () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { mapId: 'test', seed: 1 });
     const clients = [];
     for (let i = 0; i < MAX_PLAYERS; i++) clients.push(await colyseus.connectTo(room, { name: `P${i}` }));
     await room.waitForNextPatch();
 
     expect(room.state.mapId).toBe('test');
-    expect(room.state.heroes.size).toBe(6);
+    expect(room.state.heroes.size).toBe(MAX_PLAYERS);
     const heroes = [...room.state.heroes.values()];
-    expect(heroes.filter((h) => h.team === 'blue')).toHaveLength(3);
-    expect(heroes.filter((h) => h.team === 'red')).toHaveLength(3);
+    expect(heroes.filter((h) => h.team === 'blue')).toHaveLength(TEAM_SIZE);
+    expect(heroes.filter((h) => h.team === 'red')).toHaveLength(TEAM_SIZE);
     const blueSpawns = heroes.filter((h) => h.team === 'blue').map((h) => ({ x: h.x, y: h.y }));
     expect(blueSpawns).toEqual(expect.arrayContaining([...TEST_MAP.bases.blue.heroSpawns]));
     for (const h of heroes) {
@@ -47,12 +48,12 @@ describe('MatchRoom', () => {
     }
     expect(room.state.tick).toBeGreaterThan(0);
 
-    // a 7th client is refused
-    await expect(colyseus.connectTo(room, { name: 'P7' })).rejects.toBeDefined();
+    // one client too many is refused
+    await expect(colyseus.connectTo(room, { name: 'One too many' })).rejects.toBeDefined();
 
     // the client side sees every hero too
     await clients[0]!.waitForNextPatch();
-    expect(clients[0]!.state.heroes.size).toBe(6);
+    expect(clients[0]!.state.heroes.size).toBe(MAX_PLAYERS);
 
     for (const c of clients) await c.leave();
   });

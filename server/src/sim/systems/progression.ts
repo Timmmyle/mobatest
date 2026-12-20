@@ -11,6 +11,7 @@ import {
   HERO_KILL_GOLD,
   PASSIVE_GOLD_PER_SEC,
   TICK_MS,
+  XP_SHARE_BONUS_PER_HERO,
   XP_SHARE_RADIUS,
   heroKillXp,
   levelFromXp,
@@ -50,7 +51,7 @@ export function grantTeamGold(world: World, team: Team, gold: number, reason: Go
   for (const h of world.heroes.values()) if (h.team === team) grantGold(world, h, gold, reason);
 }
 
-/** Splits `xp` evenly among living heroes of `team` within XP_SHARE_RADIUS of `at` (minions, M5). */
+/** Splits `xp` (plus XP_SHARE_BONUS_PER_HERO per extra hero) among living heroes of `team` within XP_SHARE_RADIUS of `at`. */
 export function shareXpNear(world: World, team: Team, at: SimUnit, xp: number): void {
   const near: SimHero[] = [];
   for (const h of world.heroes.values()) {
@@ -58,7 +59,7 @@ export function shareXpNear(world: World, team: Team, at: SimUnit, xp: number): 
     if (Math.hypot(h.x - at.x, h.y - at.y) <= XP_SHARE_RADIUS) near.push(h);
   }
   if (near.length === 0) return;
-  const each = xp / near.length;
+  const each = (xp * (1 + XP_SHARE_BONUS_PER_HERO * (near.length - 1))) / near.length;
   for (const h of near) grantXp(world, h, each);
 }
 

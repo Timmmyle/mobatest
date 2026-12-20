@@ -370,7 +370,7 @@ describe('ranged basic attack – homing projectile', () => {
 });
 
 describe('death and respawn', () => {
-  it('dies at 0 HP, untargetable, frozen, respawns after 6s + 2s × level at spawn with full HP', () => {
+  it('dies at 0 HP, untargetable, frozen, respawns after 6s + 1.5s × level at spawn with full HP', () => {
     const { w, a, b } = setup();
     put(a, 800);
     put(b, 900);
@@ -390,7 +390,7 @@ describe('death and respawn', () => {
     expect(b.dead).toBe(true);
     expect(b.hp).toBe(0);
     expect(b.respawnAt).toBe(deathTime + respawnTimeMs(1));
-    expect(respawnTimeMs(1)).toBe(8000);
+    expect(respawnTimeMs(1)).toBe(7500);
     expect(a.kills).toBe(1);
     expect(b.deaths).toBe(1);
     expect(a.attackTargetId).toBe(''); // lock released on death

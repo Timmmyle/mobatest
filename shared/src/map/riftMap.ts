@@ -109,7 +109,7 @@ const mirror = (p: Vec2): Vec2 => mirrorPoint(p);
 const blueBase: BaseDef = {
   nexus: px(11, 48),
   fountain: px(4, 56),
-  heroSpawns: [px(6, 56), px(4, 54), px(6, 54)],
+  heroSpawns: [px(6, 56), px(4, 54), px(6, 54), px(8, 56), px(4, 52)],
   minionSpawn: { top: px(6, 44), bot: px(15, 53) },
 };
 
