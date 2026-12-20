@@ -1,41 +1,42 @@
 import type { MapDef } from '@rift/shared';
 
-/** Small stand-in map used until shared RIFT_MAP exists. */
-const COLS = 60;
-const ROWS = 40;
+/** Small stand-in map (80x80, three lanes, diagonal river) used only when the shared RIFT_MAP is unavailable. */
+const SIZE = 80;
 const rows: string[] = [];
-for (let r = 0; r < ROWS; r++) {
+for (let r = 0; r < SIZE; r++) {
   let s = '';
-  for (let c = 0; c < COLS; c++) {
-    if (r === 0 || c === 0 || r === ROWS - 1 || c === COLS - 1) s += '#';
-    else if (r > 16 && r < 24 && c % 15 > 4 && c % 15 < 9) s += '#';
-    else if (r === 8 || r === 31) s += '.';
-    else if (c > 27 && c < 33) s += '~';
+  for (let c = 0; c < SIZE; c++) {
+    const edge = r === 0 || c === 0 || r === SIZE - 1 || c === SIZE - 1;
+    if (edge) s += '#';
+    else if (Math.abs(r - c) <= 3) s += '~'; // river, top-left -> bottom-right
+    else if (r <= 6 || c <= 6 || r >= SIZE - 7 || c >= SIZE - 7) s += '.'; // top / left / bottom / right lanes
+    else if (Math.abs(r + c - (SIZE - 1)) <= 3) s += '.'; // mid lane (anti-diagonal)
+    else if (r > 30 && r < 36 && c > 10 && c < 14) s += '#';
     else if ((r + c) % 11 === 0 && r % 5 === 0) s += '"';
-    else if (r < 12 || r > 27) s += ',';
-    else s += '.';
+    else s += ',';
   }
   rows.push(s);
 }
 
+const T = 48;
 export const DEV_MAP: MapDef = {
   id: 'dev',
-  tileSize: 48,
-  cols: COLS,
-  rows: ROWS,
+  tileSize: T,
+  cols: SIZE,
+  rows: SIZE,
   tiles: rows,
   bases: {
     blue: {
-      nexus: { x: 4 * 48, y: 35 * 48 },
-      fountain: { x: 5 * 48, y: 34 * 48 },
-      heroSpawns: [{ x: 6 * 48, y: 33 * 48 }, { x: 7 * 48, y: 34 * 48 }, { x: 6 * 48, y: 35 * 48 }],
-      minionSpawn: { top: { x: 8 * 48, y: 31 * 48 }, bot: { x: 8 * 48, y: 33 * 48 } },
+      nexus: { x: 5 * T, y: 74 * T },
+      fountain: { x: 6 * T, y: 73 * T },
+      heroSpawns: [{ x: 8 * T, y: 72 * T }, { x: 9 * T, y: 73 * T }, { x: 8 * T, y: 74 * T }],
+      minionSpawn: { top: { x: 6 * T, y: 68 * T }, mid: { x: 10 * T, y: 70 * T }, bot: { x: 12 * T, y: 73 * T } },
     },
     red: {
-      nexus: { x: 55 * 48, y: 4 * 48 },
-      fountain: { x: 54 * 48, y: 5 * 48 },
-      heroSpawns: [{ x: 53 * 48, y: 6 * 48 }, { x: 52 * 48, y: 5 * 48 }, { x: 53 * 48, y: 4 * 48 }],
-      minionSpawn: { top: { x: 51 * 48, y: 8 * 48 }, bot: { x: 51 * 48, y: 6 * 48 } },
+      nexus: { x: 74 * T, y: 5 * T },
+      fountain: { x: 73 * T, y: 6 * T },
+      heroSpawns: [{ x: 71 * T, y: 7 * T }, { x: 70 * T, y: 6 * T }, { x: 71 * T, y: 5 * T }],
+      minionSpawn: { top: { x: 67 * T, y: 6 * T }, mid: { x: 69 * T, y: 9 * T }, bot: { x: 73 * T, y: 11 * T } },
     },
   },
   lanes: [],

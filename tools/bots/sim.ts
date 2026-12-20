@@ -18,8 +18,10 @@
  *
  * Server-bot mode (T5.1 / T6.1): npm run sim -- --mode bots --bots 10 --seconds 600 [--seed N]
  *   No network: an in-process sim World on RIFT_MAP with N server-side hero bots (alternating teams) plus
- *   lane minions, towers and jungle. Prints per-minute progress, tick timings and a final summary
- *   (kills, towers destroyed, winner). Fails on exceptions, heroes off walkable ground or HP out of range.
+ *   lane minions, towers and jungle. Prints per-minute progress, tick timings (avg / max / max after warm-up /
+ *   ticks over 5 ms) and a final summary (kills, towers destroyed, winner, camps cleared + monsters killed per
+ *   team, bot stuck counters, role / lane / stats per bot). Fails on exceptions, heroes off walkable ground or
+ *   HP out of range.
  */
 import { Client, type Room } from '@colyseus/sdk';
 import { C2S, HEROES, MAX_PLAYERS, RIFT_MAP, ROOM_MATCH, S2C, TICK_MS, isWalkableAt, type HeroClass, type HeroDef, type InputMsg } from '@rift/shared';
@@ -374,18 +376,45 @@ function runServerBots(): void {
   }
   const towers: string[] = [];
   let kills = 0;
+  // jungle: monster -> camp (refreshed every tick), monsters killed / camps cleared per team
+  const monsterCamp = new Map<string, string>();
+  const monstersKilled: Record<string, number> = { blue: 0, red: 0 };
+  const campsCleared: Record<string, number> = { blue: 0, red: 0 };
+  const bossKills: Record<string, number> = { blue: 0, red: 0 };
+  const teamOf = (id: string | undefined): string | undefined => {
+    if (!id) return undefined;
+    const h = w.heroes.get(id);
+    if (h) return h.team;
+    const s = w.summons.get(id);
+    return s ? w.heroes.get(s.ownerId)?.team : undefined;
+  };
   let sum = 0;
   let max = 0;
+  let maxWarm = 0;
+  let slow = 0;
   let visionSum = 0;
   const ticks = Math.round((SECONDS * 1000) / TICK_MS);
   for (let t = 0; t < ticks && w.phase === 'playing'; t++) {
+    monsterCamp.clear();
+    for (const c of w.camps) for (const id of c.alive) monsterCamp.set(id, c.id);
     w.step();
     sum += w.lastStepMs;
     max = Math.max(max, w.lastStepMs);
+    if (t >= 100) maxWarm = Math.max(maxWarm, w.lastStepMs);
+    if (w.lastStepMs > 5) slow++;
     visionSum += w.lastVisionMs;
     for (const e of w.drainEvents()) {
       if (e.type === 'announce' && e.data.kind === 'towerDestroyed') towers.push(`${(w.timeMs / 60000).toFixed(1)}m ${e.data.targetId}`);
       if (e.type === 'death' && e.data.unitKind === 'hero') kills++;
+      if (e.type === 'death' && (e.data.unitKind === 'monster' || e.data.unitKind === 'boss')) {
+        const team = teamOf(e.data.killerId);
+        if (team) monstersKilled[team]!++;
+        const camp = w.camps.find((x) => x.id === monsterCamp.get(e.data.unitId));
+        if (team && camp && camp.alive.length === 0) {
+          campsCleared[team]!++;
+          if (camp.def.kind === 'boss') bossKills[team]!++;
+        }
+      }
     }
     for (const h of w.heroes.values()) {
       // Leaps (motion.collide === false) fly over walls by design: only check grounded heroes.
@@ -399,10 +428,18 @@ function runServerBots(): void {
       console.log(`[sim] ${(w.timeMs / 60000).toFixed(0)}m minions=${minions} ${hs}`);
     }
   }
-  console.log(`[sim] ticks=${w.tick} avg=${(sum / Math.max(1, w.tick)).toFixed(3)}ms max=${max.toFixed(2)}ms hero deaths=${kills} waves=${w.waveCount} vision avg=${((visionSum / Math.max(1, w.tick)) * 1000).toFixed(1)}µs`);
+  console.log(`[sim] ticks=${w.tick} avg=${(sum / Math.max(1, w.tick)).toFixed(3)}ms max=${max.toFixed(2)}ms (after warm-up ${maxWarm.toFixed(2)}ms, ticks > 5ms: ${slow}) hero deaths=${kills} waves=${w.waveCount} vision avg=${((visionSum / Math.max(1, w.tick)) * 1000).toFixed(1)}µs`);
   console.log(`[sim] towers destroyed (${towers.length}): ${towers.join(', ') || 'none'}`);
   console.log(`[sim] phase=${w.phase} winner=${w.winner || '-'}`);
-  for (const b of w.bots.values()) console.log(`[sim] ${b.heroId} lane=${b.lane} ${JSON.stringify(b.stats)}`);
+  console.log(`[sim] jungle: camps cleared blue=${campsCleared.blue} red=${campsCleared.red} (boss blue=${bossKills.blue} red=${bossKills.red}), monsters killed blue=${monstersKilled.blue} red=${monstersKilled.red}`);
+  let stuck = 0;
+  let stuckLong = 0;
+  for (const b of w.bots.values()) {
+    stuck += b.stats.stuck;
+    stuckLong += b.stats.stuckLong;
+  }
+  console.log(`[sim] bots stuck: side-steps=${stuck} long-stuck episodes (>5s without progress)=${stuckLong}`);
+  for (const b of w.bots.values()) console.log(`[sim] ${b.heroId} (${w.heroes.get(b.heroId)?.team}) role=${b.role} lane=${b.lane} ${JSON.stringify(b.stats)}`);
   if (failures.length) {
     console.error(`[sim] FAILED (${failures.length} problems):\n - ${failures.join('\n - ')}`);
     process.exit(1);

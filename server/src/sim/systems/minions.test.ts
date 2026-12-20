@@ -72,13 +72,13 @@ describe('minion waves', () => {
 });
 
 describe('minions push lanes', () => {
-  it('unopposed minions walk their lanes and destroy both enemy outer towers (inner ones only after)', () => {
+  it('unopposed minions walk their three lanes and destroy every enemy outer tower (inner ones only after)', () => {
     const w = new World({ map: RIFT_MAP, seed: 5, campDefs: {}, minions: ['blue'] });
     const events = collect(w, (8 * 60_000) / TICK_MS);
     const destroyed = ofType(events, 'announce').filter((e) => e.data.kind === 'towerDestroyed').map((e) => e.data.targetId);
-    expect(destroyed).toEqual(expect.arrayContaining(['red-top-outer', 'red-bot-outer']));
+    expect(destroyed).toEqual(expect.arrayContaining(['red-top-outer', 'red-mid-outer', 'red-bot-outer']));
     // protection order: no damage lands on an inner tower before the outer tower of its lane fell
-    for (const lane of ['top', 'bot']) {
+    for (const lane of ['top', 'mid', 'bot']) {
       const outerDeath = events.findIndex((e) => e.type === 'death' && e.data.unitId === `red-${lane}-outer`);
       const firstInnerHit = events.findIndex((e) => e.type === 'damage' && e.data.targetId === `red-${lane}-inner`);
       if (firstInnerHit >= 0) expect(firstInnerHit).toBeGreaterThan(outerDeath);

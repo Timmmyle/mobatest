@@ -5,8 +5,12 @@
  * messages go through, so speed, range, cooldown and level rules are enforced by the sim as usual.
  *
  * Behaviour:
- *  - lane: MapDef.lanes[spawnIndex % lanes] unless given (splits the team over the two lanes);
- *    navigation follows [fountain, ...lane waypoints] (bots/nav.ts), side-steps when stuck;
+ *  - role by team spawn index (botRole): one laner per map lane first (top, mid, bot on the rift), then
+ *    one jungler (when the map has camps), then extra laners from the last lane backwards
+ *    (rift, 5 heroes: 0 top, 1 mid, 2 bot, 3 jungle, 4 bot). BotOptions.lane / role override it;
+ *  - navigation: progress along [fountain, ...lane waypoints] (bots/nav.ts) gives the point to walk to;
+ *    the walk itself goes straight when the line is clear, else along a grid path (bots/pathfind.ts:
+ *    A* on the collision grid + structures, string pulled). Stuck → side-step and re-plan;
  *  - follows the allied minion front of its lane (a bit behind it), or waits at its own outermost
  *    lane tower when there is no wave;
  *  - never stands inside an enemy tower's range unless that tower is shooting an allied minion /
@@ -25,7 +29,17 @@
  *    walks back to the fountain; heals to BOT_RESUME_HP, returns to lane;
  *  - shopping (in the shop zone or while dead, every BOT_SHOP_INTERVAL_MS): items suited to its class
  *    (ITEM_CLASSES), boots (items with moveSpeed) first, then the cheapest; never two of the same item;
- *    with full slots it sells its cheapest non-boots item for one costing ≥ BOT_UPGRADE_RATIO × as much.
+ *    with full slots it sells its cheapest non-boots item for one costing ≥ BOT_UPGRADE_RATIO × as much;
+ *  - jungle (bots/camps.ts): a camp is taken when it is up and settled (not walking home after a leash
+ *    reset), no enemy hero is near it, it is outside enemy tower range, and the estimated damage of a
+ *    solo clear leaves BOT_CAMP_HP_RESERVE HP. The bot kills the weakest monster first, uses basic
+ *    skills on monsters, still answers enemy heroes that threaten it, and drops the camp (ignored for
+ *    BOT_CAMP_AVOID_MS) as soon as the camp resets. Jungler: own-side camps (nearest first), enemy-side
+ *    ones from BOT_INVADE_LEVEL, the boss only from BOT_BOSS_LEVEL with BOT_BOSS_ALLIES allies near it;
+ *    waits at a camp respawning within BOT_JUNGLE_WAIT_MS, chases low enemy heroes near it (gank),
+ *    otherwise plays the nearest lane; low HP with only too-strong camps up → recall. Laner: takes an
+ *    own-side camp within BOT_LANER_CAMP_RANGE when its lane has no allied wave, HP is fine and the
+ *    camp is not a buff of a team that has a jungler bot, then walks back to lane.
  * Every random choice uses the bot's own Rng seeded from the match seed + hero id.
  */
 import {
@@ -57,20 +71,57 @@ import {
   BOT_SHOP_INTERVAL_MS,
   BOT_UPGRADE_RATIO,
   BOT_CHANNEL_AIM_RANGE,
+  BOT_BOSS_ALLIES,
+  BOT_BOSS_ALLY_RADIUS,
+  BOT_BOSS_LEVEL,
+  BOT_CAMP_AVOID_MS,
+  BOT_CAMP_CONTEST_RADIUS,
+  BOT_CAMP_HP_RESERVE,
+  BOT_CAMP_TOWER_MARGIN,
+  BOT_GANK_HP,
+  BOT_GANK_RANGE,
+  BOT_INVADE_LEVEL,
+  BOT_JUNGLE_WAIT_MS,
+  BOT_LANER_CAMP_HP,
+  BOT_LANER_CAMP_RANGE,
+  BOT_STUCK_LONG_DIST,
+  BOT_STUCK_LONG_MS,
   SIDESTEP_MS,
   STUCK_CHECK_MS,
   STUCK_MIN_MOVE,
 } from '../tuning';
-import type { SimHero, SimNpc, SimUnit } from '../types';
+import type { SimCamp, SimHero, SimNpc, SimUnit } from '../types';
 import { canMove, isHero, isTargetableBy } from '../units';
 import type { World } from '../World';
 import { canRecall } from '../systems/recall';
 import { buyBlocker, canShop, sellRefund } from '../systems/shop';
+import { campDamageEstimate, campMonsters, campResetting, campSide, freshMonsters } from './camps';
 import { makePath, pointAt, project, steerToward, type NavPath } from './nav';
+import { NavFollower, navGrid } from './pathfind';
+
+export type BotRole = 'lane' | 'jungle';
 
 export interface BotOptions {
-  /** Lane to play (default: by team spawn index). */
+  /** Lane to play (default: by team spawn index). Implies role 'lane' unless `role` is given. */
   lane?: LaneId;
+  /** Role (default: by team spawn index, see botRole). */
+  role?: BotRole;
+}
+
+/**
+ * Default role for a team spawn index: one laner per map lane (map order), then a jungler when the
+ * map has non-boss camps, then extra laners from the last lane backwards.
+ */
+export function botRole(world: World, spawnIndex: number): { role: BotRole; lane: LaneId | undefined } {
+  const lanes = world.map.lanes.map((l) => l.id);
+  const n = lanes.length;
+  if (n === 0) return { role: 'lane', lane: undefined };
+  const jungle = world.camps.some((c) => c.def.kind !== 'boss');
+  const i = Math.max(0, spawnIndex);
+  if (i < n) return { role: 'lane', lane: lanes[i] };
+  if (jungle && i === n) return { role: 'jungle', lane: lanes[Math.min(1, n - 1)] };
+  const extra = i - n - (jungle ? 1 : 0);
+  return { role: 'lane', lane: lanes[n - 1 - (extra % n)] };
 }
 
 /** What a skill is good for, derived from its SkillDef. */
@@ -136,11 +187,33 @@ const SLOTS: readonly SkillSlot[] = [3, 1, 2];
 
 export class HeroBot {
   readonly heroId: string;
-  readonly lane: LaneId;
-  readonly path: NavPath;
+  readonly role: BotRole;
+  /** Lane played (jungler: the lane it helps while no camp is worth waiting for). */
+  lane: LaneId;
+  /** [fountain, ...lane waypoints] of `lane`. */
+  path: NavPath;
   mode: 'lane' | 'retreat' = 'lane';
+  /** Camp being farmed ('' = none). */
+  campId = '';
   /** Counters (tests / headless stats). */
-  readonly stats = { casts: 0, levelUps: 0, retreats: 0, attacks: 0, recalls: 0, buys: 0, sells: 0 };
+  readonly stats = {
+    casts: 0,
+    levelUps: 0,
+    retreats: 0,
+    attacks: 0,
+    recalls: 0,
+    buys: 0,
+    sells: 0,
+    /** Camps cleared while this bot fought them. */
+    camps: 0,
+    /** Camps dropped after a leash reset. */
+    campResets: 0,
+    /** Side-steps (short stuck) / long stuck episodes (BOT_STUCK_LONG_MS without progress). */
+    stuck: 0,
+    stuckLong: 0,
+  };
+  readonly nav = new NavFollower();
+  private readonly lanePaths = new Map<LaneId, NavPath>();
   private readonly world: World;
   private readonly rng: Rng;
   private seq = 0;
@@ -154,6 +227,14 @@ export class HeroBot {
   private sidestepUntil = 0;
   private sidestepSign = 1;
   private nextShopAt = 0;
+  private campEngaged = false;
+  private nextCampPickAt = 0;
+  private readonly campAvoid = new Map<string, number>();
+  private idleLaneAt = -1;
+  private moveAnchorX = 0;
+  private moveAnchorY = 0;
+  private moveAnchorAt = -1;
+  private lastWalkTick = -2;
 
   constructor(world: World, heroId: string, opts: BotOptions = {}) {
     this.world = world;
@@ -163,10 +244,20 @@ export class HeroBot {
     // taking over a player's hero (disconnect): continue its input sequence (older seqs are stale)
     this.seq = hero.lastQueuedSeq;
     const lanes = world.map.lanes;
-    const lane = (opts.lane && lanes.find((l) => l.id === opts.lane)) || lanes[hero.spawnIndex % Math.max(1, lanes.length)];
-    this.lane = lane?.id ?? 'top';
     const base = world.map.bases[hero.team];
-    this.path = makePath([base.fountain, ...(lane?.waypoints[hero.team] ?? [])]);
+    for (const l of lanes) this.lanePaths.set(l.id, makePath([base.fountain, ...l.waypoints[hero.team]]));
+    const def = botRole(world, hero.spawnIndex);
+    const given = opts.lane && lanes.find((l) => l.id === opts.lane) ? opts.lane : undefined;
+    this.role = opts.role ?? (given ? 'lane' : def.role);
+    this.lane = given ?? def.lane ?? 'top';
+    this.path = this.lanePaths.get(this.lane) ?? makePath([base.fountain]);
+  }
+
+  private setLane(id: LaneId): void {
+    const p = this.lanePaths.get(id);
+    if (!p || id === this.lane) return;
+    this.lane = id;
+    this.path = p;
   }
 
   /** One decision per tick: queue commands for this tick's input system. */
@@ -179,6 +270,8 @@ export class HeroBot {
     if (hero.dead) {
       this.mode = 'lane';
       this.attackId = '';
+      this.dropCamp();
+      this.nav.invalidate();
       return;
     }
     const hpPct = hero.hp / Math.max(1, hero.stats.maxHp);
@@ -199,6 +292,7 @@ export class HeroBot {
       }
     }
     if (this.mode === 'retreat') {
+      this.dropCamp();
       this.retreat(hero);
       return;
     }
@@ -207,17 +301,32 @@ export class HeroBot {
       if (n.structure && !n.dead && n.team !== hero.team && n.targetId === hero.id) this.towerFleeUntil = now + 1500;
     }
     const danger = this.dangerousTowers(hero);
-    const myS = project(this.path, hero.x, hero.y).s;
+    const pr = project(this.path, hero.x, hero.y);
+    const myS = pr.s;
     if (now < this.towerFleeUntil || this.inDanger(danger, hero.x, hero.y, hero.radius)) {
       this.stopAttack(hero);
-      this.moveTo(hero, this.safeCap(danger, hero, myS) - 60, 30);
+      if (pr.dist < 300) this.moveTo(hero, this.safeCap(danger, hero, myS) - 60, 30);
+      else {
+        // off the lane (jungle): back off toward home for a moment instead of dithering on the range edge
+        this.towerFleeUntil = Math.max(this.towerFleeUntil, now + 1000);
+        this.navWalk(hero, world.map.bases[hero.team].fountain);
+      }
       return;
     }
+    // jungle camp (jungler, or a laner with nothing to do on its lane)
+    const camp = this.campTask(hero, danger);
+    if (camp) {
+      const foe = this.heroThreat(hero, danger);
+      if (foe) {
+        this.fight(hero, foe);
+        return;
+      }
+      if (this.farm(hero, camp)) return;
+    }
+    if (this.role === 'jungle' && !camp && this.junglerIdle(hero, danger)) return;
     const target = this.chooseTarget(hero, danger);
     if (target) {
-      this.attack(hero, target);
-      this.castSkills(hero, target);
-      this.input(hero, { x: 0, y: 0 }, target);
+      this.fight(hero, target);
       return;
     }
     this.stopAttack(hero);
@@ -321,6 +430,14 @@ export class HeroBot {
         this.cast(hero, slot, heroTarget, skill.targeting === 'unit' ? heroTarget.id : undefined);
         return;
       }
+      // jungle clear with basic skills (the ult only on the boss)
+      if ((target.kind === 'monster' && slot !== 3) || target.kind === 'boss') {
+        if ((!plan.kinds || plan.kinds.includes(target.kind)) && centerReach(hero, target) <= plan.range * 0.95) {
+          this.cast(hero, slot, target, skill.targeting === 'unit' ? target.id : undefined);
+          return;
+        }
+        continue;
+      }
       // wave clear with basic skills (never the ult)
       if (slot !== 3 && target.kind === 'minion' && hero.hp / hero.stats.maxHp > 0.5 && centerReach(hero, target) <= plan.range * 0.95) {
         let around = 0;
@@ -372,6 +489,22 @@ export class HeroBot {
     return false;
   }
 
+  /**
+   * Would attacking `u` put us in a dangerous tower's range? Checks the spot we would attack from: on
+   * the line from `u` toward us, at attack reach (not the target's own position: a melee hero can hit
+   * a minion standing just outside a tower range from the safe side).
+   */
+  private attackSpotInDanger(towers: readonly SimNpc[], hero: SimHero, u: SimUnit): boolean {
+    if (towers.length === 0) return false;
+    const dx = hero.x - u.x;
+    const dy = hero.y - u.y;
+    const d = Math.hypot(dx, dy);
+    const reach = Math.min(d, u.radius + hero.radius + hero.stats.attackRange * 0.9);
+    const x = d > 1e-6 ? u.x + (dx / d) * reach : u.x;
+    const y = d > 1e-6 ? u.y + (dy / d) * reach : u.y;
+    return this.inDanger(towers, x, y, hero.radius);
+  }
+
   /** Highest progress reachable from `fromS` along the path without entering a dangerous tower range. */
   private safeCap(towers: readonly SimNpc[], hero: SimHero, fromS: number): number {
     if (towers.length === 0) return this.path.length;
@@ -418,7 +551,7 @@ export class HeroBot {
         continue;
       }
       // never follow a target under a tower that would shoot us
-      if (this.inDanger(danger, u.x, u.y, hero.radius + range * 0.5)) continue;
+      if (this.attackSpotInDanger(danger, hero, u)) continue;
       if (isHero(u)) {
         const hitMe = (hero.damagedBy.get(u.id) ?? -1e9) > now - 3000;
         const low = u.hp / u.stats.maxHp < 0.35;
@@ -447,16 +580,229 @@ export class HeroBot {
     return heroPick ?? minion ?? structure ?? anyHero;
   }
 
-  /** Progress the bot wants to hold on its lane. */
-  private desiredProgress(hero: SimHero): number {
-    const world = this.world;
+  /** Enemy hero worth answering right away: it hit us, or it is close / low and we are not weaker. */
+  private heroThreat(hero: SimHero, danger: readonly SimNpc[]): SimHero | undefined {
+    const now = this.world.timeMs;
+    const range = hero.stats.attackRange;
+    const engage = range + BOT_ENGAGE_EXTRA;
+    const hpPct = hero.hp / Math.max(1, hero.stats.maxHp);
+    let best: SimHero | undefined;
+    let bestD = Infinity;
+    for (const u of this.enemyHeroes(hero)) {
+      if (u.invulnerable) continue;
+      const d = edge(hero, u);
+      if (d > engage || this.attackSpotInDanger(danger, hero, u)) continue;
+      const hitMe = (hero.damagedBy.get(u.id) ?? -1e9) > now - 3000;
+      const low = u.hp / u.stats.maxHp < 0.35;
+      const close = d <= range + 150;
+      const brave = hpPct >= 0.45 || u.hp / u.stats.maxHp < hpPct;
+      if ((hitMe || ((low || close) && brave)) && d < bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  /** Progress of the allied minion front on this bot's lane (-1 = no wave). */
+  private waveFront(hero: SimHero): number {
     let front = -1;
-    for (const n of world.npcs.values()) {
+    for (const n of this.world.npcs.values()) {
       const info = n.minion;
       if (!info || n.dead || n.team !== hero.team || info.lane !== this.lane) continue;
       const pr = project(this.path, n.x, n.y);
       if (pr.dist < 400 && pr.s > front) front = pr.s;
     }
+    return front;
+  }
+
+  // ── jungle ──
+
+  private dropCamp(): void {
+    this.campId = '';
+    this.campEngaged = false;
+  }
+
+  private hasJunglerBot(team: string): boolean {
+    for (const b of this.world.bots.values()) {
+      if (b !== this && b.role === 'jungle' && this.world.heroes.get(b.heroId)?.team === team) return true;
+    }
+    return false;
+  }
+
+  /** Can this bot take `camp` now (see file header)? */
+  private campOk(hero: SimHero, camp: SimCamp, danger: readonly SimNpc[]): boolean {
+    const world = this.world;
+    if (camp.alive.length === 0 || campResetting(world, camp)) return false;
+    if ((this.campAvoid.get(camp.id) ?? -1) > world.timeMs) return false;
+    const side = campSide(world, camp);
+    const boss = camp.def.kind === 'boss';
+    const hpPct = hero.hp / Math.max(1, hero.stats.maxHp);
+    const d = Math.hypot(camp.x - hero.x, camp.y - hero.y);
+    if (this.role === 'lane') {
+      if (boss || side !== hero.team || d > BOT_LANER_CAMP_RANGE || hpPct < BOT_LANER_CAMP_HP) return false;
+      if (camp.def.reward?.type === 'buff' && this.hasJunglerBot(hero.team)) return false;
+      if (this.waveFront(hero) >= 0) return false;
+      for (const b of world.bots.values()) if (b !== this && b.campId === camp.id) return false;
+    } else if (boss) {
+      if (hero.level < BOT_BOSS_LEVEL || hpPct < 0.8) return false;
+      let allies = 0;
+      for (const h of world.heroes.values()) {
+        if (h === hero || h.dead || h.team !== hero.team) continue;
+        if (Math.hypot(h.x - camp.x, h.y - camp.y) <= BOT_BOSS_ALLY_RADIUS && h.hp >= h.stats.maxHp * 0.6) allies++;
+      }
+      if (allies < BOT_BOSS_ALLIES) return false;
+    } else if (side !== hero.team && hero.level < BOT_INVADE_LEVEL) return false;
+    // contested / under an enemy tower
+    for (const f of this.enemyHeroes(hero)) if (Math.hypot(f.x - camp.x, f.y - camp.y) <= BOT_CAMP_CONTEST_RADIUS) return false;
+    for (const t of danger) {
+      if (Math.hypot(camp.x - t.x, camp.y - t.y) <= t.structure!.range + t.radius + BOT_CAMP_TOWER_MARGIN) return false;
+    }
+    if (boss) return true;
+    const cost = campDamageEstimate(hero, campMonsters(world, camp));
+    return hero.hp - cost >= hero.stats.maxHp * BOT_CAMP_HP_RESERVE;
+  }
+
+  /** Keeps / picks the camp to farm; undefined = none. */
+  private campTask(hero: SimHero, danger: readonly SimNpc[]): SimCamp | undefined {
+    const world = this.world;
+    const now = world.timeMs;
+    if (this.campId) {
+      const camp = world.camps.find((c) => c.id === this.campId);
+      const engaged = !!camp && camp.aggro.has(hero.id);
+      if (engaged) this.campEngaged = true;
+      if (!camp || camp.alive.length === 0) {
+        if (this.campEngaged) this.stats.camps++;
+        this.dropCamp();
+      } else if (campResetting(world, camp)) {
+        // leash reset: stop hitting it, leave it alone for a while
+        if (this.campEngaged) this.stats.campResets++;
+        this.campAvoid.set(camp.id, now + BOT_CAMP_AVOID_MS);
+        this.stopAttack(hero);
+        this.dropCamp();
+      } else if (!engaged && !this.campOk(hero, camp, danger)) {
+        this.dropCamp();
+      } else return camp;
+    }
+    if (now < this.nextCampPickAt) return undefined;
+    this.nextCampPickAt = now + 500;
+    let best: SimCamp | undefined;
+    let bestD = Infinity;
+    for (const camp of world.camps) {
+      const d = Math.hypot(camp.x - hero.x, camp.y - hero.y);
+      if (d >= bestD || !this.campOk(hero, camp, danger)) continue;
+      best = camp;
+      bestD = d;
+    }
+    if (best) {
+      this.campId = best.id;
+      this.campEngaged = false;
+    }
+    return best;
+  }
+
+  /** Fights the camp: weakest monster first, walking around walls to reach it. */
+  private farm(hero: SimHero, camp: SimCamp): boolean {
+    const monsters = campMonsters(this.world, camp);
+    let target: SimNpc | undefined;
+    for (const m of monsters) {
+      if (m.invulnerable) continue;
+      if (!target || m.hp < target.hp - 1e-6 || (Math.abs(m.hp - target.hp) < 1e-6 && edge(hero, m) < edge(hero, target))) target = m;
+    }
+    if (!target) return false;
+    if (!this.campEngaged && !camp.aggro.has(hero.id) && edge(hero, target) > hero.stats.attackRange + 150) {
+      // walk there first (no attack lock: the straight-line approach would get stuck on rocks)
+      this.stopAttack(hero);
+      this.navWalk(hero, target);
+      return true;
+    }
+    this.campEngaged = true;
+    this.fight(hero, target);
+    return true;
+  }
+
+  /** Jungler without a camp: gank a low enemy hero nearby, or wait at the next camp. false = play a lane. */
+  private junglerIdle(hero: SimHero, danger: readonly SimNpc[]): boolean {
+    const world = this.world;
+    const now = world.timeMs;
+    const hpPct = hero.hp / Math.max(1, hero.stats.maxHp);
+    if (hpPct >= 0.5) {
+      let foe: SimHero | undefined;
+      let fd = Infinity;
+      for (const f of this.enemyHeroes(hero)) {
+        const d = Math.hypot(f.x - hero.x, f.y - hero.y);
+        if (d > BOT_GANK_RANGE || f.hp / f.stats.maxHp >= BOT_GANK_HP || f.invulnerable) continue;
+        if (this.attackSpotInDanger(danger, hero, f)) continue;
+        if (d < fd) {
+          fd = d;
+          foe = f;
+        }
+      }
+      if (foe) {
+        this.fight(hero, foe);
+        return true;
+      }
+    }
+    const threat = this.heroThreat(hero, danger);
+    if (threat) {
+      this.fight(hero, threat);
+      return true;
+    }
+    // too weak for every camp that is up → go heal
+    let upButStrong = false;
+    let wait: SimCamp | undefined;
+    let waitAt = Infinity;
+    let waitD = Infinity;
+    for (const camp of world.camps) {
+      if (campSide(world, camp) !== hero.team) continue;
+      if (camp.alive.length > 0) {
+        if (!campResetting(world, camp)) upButStrong = true;
+        continue;
+      }
+      if ((this.campAvoid.get(camp.id) ?? -1) > now || camp.spawnAt - now > BOT_JUNGLE_WAIT_MS) continue;
+      // fresh camp: full monsters; skip the ones we could not take anyway
+      if (hero.stats.maxHp - campDamageEstimate(hero, freshMonsters(camp)) < hero.stats.maxHp * BOT_CAMP_HP_RESERVE) continue;
+      const d = Math.hypot(camp.x - hero.x, camp.y - hero.y);
+      if (camp.spawnAt < waitAt - 1 || (Math.abs(camp.spawnAt - waitAt) <= 1 && d < waitD)) {
+        wait = camp;
+        waitAt = camp.spawnAt;
+        waitD = d;
+      }
+    }
+    if (upButStrong && hpPct < 0.6) {
+      this.mode = 'retreat';
+      this.stats.retreats++;
+      this.retreat(hero);
+      return true;
+    }
+    if (wait) {
+      this.idleLaneAt = -1;
+      this.stopAttack(hero);
+      if (Math.hypot(wait.x - hero.x, wait.y - hero.y) > 180) this.navWalk(hero, wait);
+      else this.input(hero, { x: 0, y: 0 }, wait);
+      return true;
+    }
+    // help the nearest lane meanwhile (re-chosen every few seconds)
+    if (this.idleLaneAt < 0 || now - this.idleLaneAt > 5000) {
+      this.idleLaneAt = now;
+      let bestLane: LaneId | undefined;
+      let bestD = Infinity;
+      for (const [id, p] of this.lanePaths) {
+        const d = project(p, hero.x, hero.y).dist;
+        if (d < bestD) {
+          bestD = d;
+          bestLane = id;
+        }
+      }
+      if (bestLane) this.setLane(bestLane);
+    }
+    return false;
+  }
+
+  /** Progress the bot wants to hold on its lane. */
+  private desiredProgress(hero: SimHero): number {
+    const world = this.world;
+    const front = this.waveFront(hero);
     if (front >= 0) return front - (hero.attack.ranged ? BOT_FOLLOW_GAP_RANGED : BOT_FOLLOW_GAP_MELEE);
     // no wave: wait in front of our outermost living tower of this lane
     let hold = -1;
@@ -505,6 +851,7 @@ export class HeroBot {
         return;
       }
     }
+    const home = this.nav.next(world, hero, f);
     const chaser = nearest(hero, foes, 450);
     if (chaser && world.timeMs >= this.nextCastAt && !hero.casting && !hero.channel) {
       for (const slot of SLOTS) {
@@ -516,7 +863,6 @@ export class HeroBot {
           break;
         }
         if (plan.mobility === 'toward' && !plan.offensive && skill.targeting !== 'unit') {
-          const home = steerToward(this.path, hero.x, hero.y, 0, 30) ?? f;
           this.cast(hero, slot, home);
           break;
         }
@@ -526,25 +872,59 @@ export class HeroBot {
       this.input(hero, { x: 0, y: 0 }, f);
       return;
     }
-    const pr = project(this.path, hero.x, hero.y);
-    const p = pr.s <= 30 ? f : steerToward(this.path, hero.x, hero.y, 0, 30) ?? f;
-    this.walk(hero, p);
+    this.walk(hero, home);
+  }
+
+  /** Attacks `target` (held), casts at it, and walks around walls when it is out of range behind one. */
+  private fight(hero: SimHero, target: SimUnit): void {
+    this.attack(hero, target);
+    this.castSkills(hero, target);
+    if (edge(hero, target) > hero.stats.attackRange) {
+      const p = this.nav.next(this.world, hero, target);
+      if (p !== target) {
+        // blocked line: steer along the grid path (the attack lock stays; auto-approach takes over once clear)
+        this.walk(hero, p);
+        return;
+      }
+    }
+    this.lastWalkTick = -2;
+    this.input(hero, { x: 0, y: 0 }, target);
   }
 
   /** Walks along the lane path to progress `goal` (stands still within `tolerance`). */
   private moveTo(hero: SimHero, goal: number, tolerance: number): void {
-    const p = steerToward(this.path, hero.x, hero.y, goal, tolerance);
+    let p = steerToward(this.path, hero.x, hero.y, goal, tolerance);
     if (!p) {
       this.stuckAt = -1;
+      this.lastWalkTick = -2;
       this.input(hero, { x: 0, y: 0 }, pointAt(this.path, goal + 200));
       return;
     }
-    this.walk(hero, p);
+    // a lane corner can sit on a structure (e.g. a tower placed on a waypoint): aim past it instead
+    const grid = navGrid(this.world);
+    if (grid.blocked[grid.tileOf(p)]) {
+      const s = project(this.path, p.x, p.y).s;
+      const dir = goal >= project(this.path, hero.x, hero.y).s ? 1 : -1;
+      for (let k = 1; k <= 6; k++) {
+        const q = pointAt(this.path, s + dir * k * 48);
+        if (!grid.blocked[grid.tileOf(q)]) {
+          p = q;
+          break;
+        }
+      }
+    }
+    this.navWalk(hero, p);
   }
 
-  /** WASD toward a point, with a side-step when stuck on something. */
+  /** Walks toward a point: straight when the line is clear, else along a grid path. */
+  private navWalk(hero: SimHero, goal: Vec2): void {
+    this.walk(hero, this.nav.next(this.world, hero, goal));
+  }
+
+  /** WASD toward a point, with a side-step (and a re-plan) when stuck on something. */
   private walk(hero: SimHero, p: Vec2): void {
-    const now = this.world.timeMs;
+    const world = this.world;
+    const now = world.timeMs;
     let dx = p.x - hero.x;
     let dy = p.y - hero.y;
     const d = Math.hypot(dx, dy);
@@ -552,6 +932,17 @@ export class HeroBot {
       this.input(hero, { x: 0, y: 0 }, p);
       return;
     }
+    // long-stuck accounting (stats): wanting to move but staying in place
+    if (this.lastWalkTick !== world.tick - 1 || this.moveAnchorAt < 0 || Math.hypot(hero.x - this.moveAnchorX, hero.y - this.moveAnchorY) > BOT_STUCK_LONG_DIST) {
+      this.moveAnchorX = hero.x;
+      this.moveAnchorY = hero.y;
+      this.moveAnchorAt = now;
+    } else if (now - this.moveAnchorAt >= BOT_STUCK_LONG_MS && canMove(hero)) {
+      this.stats.stuckLong++;
+      this.moveAnchorAt = now;
+      this.nav.invalidate();
+    }
+    this.lastWalkTick = world.tick;
     dx /= d;
     dy /= d;
     if (this.stuckAt < 0 || now - this.stuckAt > STUCK_CHECK_MS * 2) {
@@ -562,6 +953,8 @@ export class HeroBot {
       if (Math.hypot(hero.x - this.stuckX, hero.y - this.stuckY) < STUCK_MIN_MOVE && now >= this.sidestepUntil && canMove(hero)) {
         this.sidestepUntil = now + SIDESTEP_MS;
         this.sidestepSign = this.rng.next() < 0.5 ? -1 : 1;
+        this.stats.stuck++;
+        this.nav.invalidate();
       }
       this.stuckAt = now;
       this.stuckX = hero.x;

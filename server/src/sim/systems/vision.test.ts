@@ -83,10 +83,10 @@ describe('vision system', () => {
   it('bush: hidden from outside, seen from the same bush or from very close; attacking reveals for 1s', () => {
     const { w, red } = setup();
     const ids = buildBushIds(RIFT_MAP);
-    // bush "near blue buff": tiles cols 20–22, rows 20–22
-    const inBush = px(22, 21);
-    expect(ids[21 * RIFT_MAP.cols + 22]).toBeGreaterThanOrEqual(0);
-    expect(ids[21 * RIFT_MAP.cols + 20]).toBe(ids[21 * RIFT_MAP.cols + 22]); // one connected bush
+    // bush "near the blue buff": tiles cols 16–17, rows 48–50 (open jungle floor east of it)
+    const inBush = px(17, 49);
+    expect(ids[49 * RIFT_MAP.cols + 17]).toBeGreaterThanOrEqual(0);
+    expect(ids[49 * RIFT_MAP.cols + 16]).toBe(ids[49 * RIFT_MAP.cols + 17]); // one connected bush
     place(w, 'r', inBush);
     place(w, 'b', { x: inBush.x + 300, y: inBush.y }); // well inside vision radius, outside the bush
     w.step();
@@ -96,7 +96,7 @@ describe('vision system', () => {
     expect(w.vision.canSeeUnit('red', w.heroes.get('b')!)).toBe(true);
 
     // other tile of the same bush → seen
-    place(w, 'b', px(20, 21));
+    place(w, 'b', px(16, 49));
     w.step();
     expect(w.vision.canSeeUnit('blue', red)).toBe(true);
 

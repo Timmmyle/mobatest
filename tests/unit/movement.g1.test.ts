@@ -57,7 +57,7 @@ describe('G1 movement on RIFT_MAP', () => {
       const dRed = Math.hypot(h.x - RIFT_MAP.bases.red.fountain.x, h.y - RIFT_MAP.bases.red.fountain.y);
       if (h.team === 'blue') {
         expect(dBlue).toBeLessThan(dRed);
-        expect(h.x + h.y).toBeLessThan((W + H) / 2 + 0 * 1); // anti-diagonal: bottom-left half
+        expect(h.y).toBeGreaterThan(h.x); // below the main diagonal (the neutral river): blue half
         expect(h.x).toBeLessThan(W / 2);
         expect(h.y).toBeGreaterThan(H / 2);
       } else {

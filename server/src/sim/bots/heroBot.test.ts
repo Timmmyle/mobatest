@@ -170,10 +170,11 @@ describe('headless all-bot matches', () => {
       expect(b.stats.casts).toBeGreaterThan(0);
     }
     expect(ofType(events, 'death').some((e) => e.data.unitKind === 'minion')).toBe(true);
-    // both lanes get played by each team
+    // 3 heroes per team: one laner on each of the three lanes (no jungler yet)
     const lanes = (team: string) => new Set([...w.bots.values()].filter((b) => w.heroes.get(b.heroId)!.team === team).map((b) => b.lane));
-    expect(lanes('blue').size).toBe(2);
-    expect(lanes('red').size).toBe(2);
+    expect(lanes('blue')).toEqual(new Set(['top', 'mid', 'bot']));
+    expect(lanes('red')).toEqual(new Set(['top', 'mid', 'bot']));
+    for (const b of w.bots.values()) expect(b.role).toBe('lane');
   });
 
   it('Gorrum / Kage bots (3v3 of the two) play 2 minutes without errors and use every skill kind', () => {

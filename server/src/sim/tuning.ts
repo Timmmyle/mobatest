@@ -129,6 +129,30 @@ export const BOT_SHOP_INTERVAL_MS = 500;
 export const BOT_UPGRADE_RATIO = 1.5;
 /** Channel with live aim (Rex 3): the bot aims at the nearest enemy hero within this edge distance (px). */
 export const BOT_CHANNEL_AIM_RANGE = 900;
+/** Jungle farming (bots): a camp is taken only if the estimated damage taken leaves at least this HP fraction. */
+export const BOT_CAMP_HP_RESERVE = 0.3;
+/** After a leash reset (or giving up) a bot ignores that camp for this long (ms). */
+export const BOT_CAMP_AVOID_MS = 10_000;
+/** Laners take an own-side camp only within this distance (px), with HP ≥ BOT_LANER_CAMP_HP and no allied wave to follow. */
+export const BOT_LANER_CAMP_RANGE = 1300;
+export const BOT_LANER_CAMP_HP = 0.65;
+/** A camp is skipped while an enemy hero is this close to it (px)... */
+export const BOT_CAMP_CONTEST_RADIUS = 1000;
+/** ...or when its centre is within enemy tower range + this margin (px). */
+export const BOT_CAMP_TOWER_MARGIN = 350;
+/** Jungler: invades enemy-side camps from this level; takes the boss from BOT_BOSS_LEVEL with ≥ BOT_BOSS_ALLIES allies near it. */
+export const BOT_INVADE_LEVEL = 7;
+export const BOT_BOSS_LEVEL = 9;
+export const BOT_BOSS_ALLIES = 2;
+export const BOT_BOSS_ALLY_RADIUS = 1600;
+/** Jungler: waits at a camp that respawns within this time (ms); longer → helps the nearest lane meanwhile. */
+export const BOT_JUNGLE_WAIT_MS = 15_000;
+/** Jungler gank: chases an enemy hero below BOT_GANK_HP within BOT_GANK_RANGE (px) while its own HP ≥ 50%. */
+export const BOT_GANK_RANGE = 1800;
+export const BOT_GANK_HP = 0.45;
+/** A bot that wants to move but stays within BOT_STUCK_LONG_DIST px for BOT_STUCK_LONG_MS counts as stuck (stats). */
+export const BOT_STUCK_LONG_MS = 5000;
+export const BOT_STUCK_LONG_DIST = 96;
 
 // ── Rift Herald (M5, boss reward) ──
 /** Collision radius (client draws heralds 30px). */

@@ -60,8 +60,7 @@ describe('hero bot – shopping', () => {
     const w = world();
     const h = w.addHero({ id: 'b', team: 'blue', heroId: HERO_IDS[0]! });
     const bot = w.addBot('b');
-    const lane = RIFT_MAP.lanes[0]!.waypoints.blue;
-    const mid = lane[Math.floor(lane.length / 2)]!;
+    const mid = quietLanePoint();
     h.x = mid.x;
     h.y = mid.y;
     run(w, 20);
@@ -70,13 +69,30 @@ describe('hero bot – shopping', () => {
   });
 });
 
+/**
+ * Lane waypoint farthest from every tower (the middle waypoint of a lane may sit on an enemy tower:
+ * on the 3-lane map the top lane's middle waypoint is the red outer tower, which would keep shooting).
+ */
+function quietLanePoint() {
+  const towers = RIFT_MAP.towers.map((t) => t.pos);
+  let best = RIFT_MAP.lanes[0]!.waypoints.blue[0]!;
+  let bestD = -1;
+  for (const p of RIFT_MAP.lanes[0]!.waypoints.blue) {
+    const d = Math.min(...towers.map((t) => Math.hypot(t.x - p.x, t.y - p.y)));
+    if (d > bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
 describe('hero bot – recall', () => {
   function lowBot() {
     const w = world();
     const h = w.addHero({ id: 'b', team: 'blue', heroId: HERO_IDS[0]! });
     const bot = w.addBot('b');
-    const lane = RIFT_MAP.lanes[0]!.waypoints.blue;
-    const mid = lane[Math.floor(lane.length / 2)]!;
+    const mid = quietLanePoint();
     run(w, 2);
     h.x = mid.x;
     h.y = mid.y;

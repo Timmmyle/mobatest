@@ -100,16 +100,57 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 | Pháp sư | Chiêu trúng tướng giảm 0.5s hồi chiêu các chiêu khác |
 | Xạ thủ | +4% tốc đánh mỗi cấp |
 
-## 5. Bản đồ 5v5 (2 đường)
+## 5. Bản đồ 5v5 (3 đường)
 
-- Kích thước ~ 90×60 tile (4320×2880 px). Đối xứng tâm.
-- 2 đường (trên, dưới), mỗi đường 2 trụ mỗi phe + nhà chính có 1 trụ bảo vệ riêng.
+- Kích thước 80×80 tile (3840×3840 px), hình vuông. Căn cứ **Xanh góc dưới-trái**, căn cứ **Đỏ góc trên-phải**.
+- **Đối xứng qua đường chéo chính** (góc trên-trái → góc dưới-phải): ô (c, r) ↔ (r, c), điểm (x, y) ↔ (y, x). Phe Đỏ sinh ra từ phe Xanh bằng phép đối xứng này nên mỗi đường giữ nguyên tên cho cả hai phe (đường trên vẫn là đường trên). Phụ thêm: lưới ô còn đối xứng qua đường chéo phụ (ô (c, r) ↔ (79−r, 79−c)), nên đường trên và đường dưới là hai bản sao của nhau, khoảng cách từ nhà tới trụ ngoài/trụ trong hai đường đó bằng nhau.
+- Phong cách thoáng: đường ≥ 6 ô rộng, sông trung lập ~5 ô, hành lang rừng ≥ 3 ô, đá chắn thưa.
+
+### Ba đường (có lính)
+
+| Đường | Lộ trình | Ghi chú |
+|---|---|---|
+| Trên (`top`) | Từ cổng bắc nhà Xanh đi lên dọc mép trái, rẽ phải dọc mép trên tới cổng tây nhà Đỏ | 6 ô rộng. Trụ Xanh nằm ở nhánh trái, trụ Đỏ ở nhánh trên |
+| Dưới (`bot`) | Từ cổng đông nhà Xanh đi dọc mép dưới, rẽ lên dọc mép phải tới cổng nam nhà Đỏ | 6 ô rộng. Trụ Xanh nằm ở nhánh dưới, trụ Đỏ ở nhánh phải |
+| Giữa (`mid`) | Đường chéo nối thẳng hai nhà (c + r = 79) qua trung tâm | Dải chéo rộng ~6.4 ô, không có tường hai bên, mở ra rừng |
+
+### Sông trung lập
+
+- Dải chéo c = r nối **góc đường trên** (trên-trái) với **góc đường dưới** (dưới-phải) qua trung tâm, rộng ~5 ô (tile `~`, đi được).
+- Không thuộc phe nào, **không dẫn vào nhà nào**, **không có lính**. Chỉ là lối xoay vòng cho tướng: đi từ đường trên sang đường dưới, hoặc cắt ngang để bắt lẻ.
+- Cắt đường giữa ở quảng trường trung tâm (khoảng (39.5, 39.5)).
+
+### Hố Boss
+
+- Boss Vết Nứt nằm trên trục sông nhưng **lệch khỏi tâm** về phía góc trên-trái, tại (28.5, 28.5): phòng tròn bán kính ~5 ô, vòng tường dày 2 ô, **bốn cửa** (hai cửa dọc sông, hai cửa ngang dẫn ra rừng Xanh và rừng Đỏ). Mỗi cửa có bụi cỏ để mai phục.
+- Lý do lệch: tâm boss cách tim đường giữa ~15.6 ô (747px), lớn hơn `JUNGLE_LEASH_RANGE` (700px). Lính đường giữa đi qua không bị kéo, tướng đánh boss rút chạy cũng không dắt boss ra đường giữa. Vì đối xứng, cả hai phe cách boss như nhau.
+- Phòng đối xứng thứ hai ở (51.5, 51.5) (phía dưới-phải) **không có boss**: chỗ xoay vòng/phục kích cho tuyến dưới, bù lại việc boss nằm phía trên.
+
+### Tường chắn và lối vào rừng
+
+- Mỗi đường (trên, dưới) có tường dày 2 ô ngăn với rừng, mở **3 lối vào rộng 4 ô** mỗi cạnh (cạnh trái + cạnh trên của đường trên; cạnh dưới + cạnh phải của đường dưới), mỗi lối mở vào một vùng rừng khác nhau. Đường giữa và sông mở thẳng ra rừng nên rừng tiếp cận được từ mọi đường: gank, đánh hai gọng, xoay vòng đều khả thi.
+- Hai đầu sông xuyên qua tường ở hai góc đường.
+
+### Rừng: 4 góc phần tư
+
+Đường giữa và sông chia rừng thành 4 phần: **Tây** và **Nam** thuộc nửa Xanh, **Bắc** và **Đông** thuộc nửa Đỏ. Mỗi phe (xét phe Xanh; phe Đỏ là ảnh đối xứng):
+- Góc phía đường trên (Tây): **Buff Xanh** (19.5, 45.5) + 2 bãi thường (15.5, 28.5) và (27.5, 40.5).
+- Góc phía đường dưới (Nam): **Buff Đỏ** (34.5, 60.5) + 2 bãi thường (51.5, 64.5) và (39.5, 52.5).
+- Tổng cộng: 4 buff (2 Xanh, 2 Đỏ), 8 bãi thường (hồi 60s), 1 boss. Mỗi bãi có vùng trống 5×5 ô.
+- Đá rải thưa trong từng góc để có đường vòng, cột đá ở bốn mép quảng trường trung tâm.
+- Buff Đỏ: đánh thường thiêu đốt + làm chậm 15%. Buff Xanh: −20% hồi chiêu (buff 90s, hồi 120s).
+- **Boss Vết Nứt** (xuất hiện phút 8, hồi 240s): đội hạ được nhận 1 "Sứ giả Vết Nứt" đẩy đường trong 60s.
+
+### Công trình
+
+- Mỗi phe: 2 trụ mỗi đường (ngoài + trong) × 3 đường + 1 trụ nhà chính = 7 trụ, cộng nhà chính. Dùng lại các tầng `outer`, `inner`, `nexus`.
+- Trụ Xanh: đường trên (5.5, 30.5) ngoài / (5.5, 48.5) trong; đường giữa (27.5, 52.5) ngoài / (19.5, 60.5) trong; đường dưới (49.5, 74.5) ngoài / (31.5, 74.5) trong; trụ nhà (12.5, 67.5). Nhà chính Xanh (9.5, 70.5), nhà chính Đỏ (70.5, 9.5). Trụ Đỏ là ảnh đối xứng.
+- Mỗi nhà có 5 điểm hồi sinh tướng, suối ở góc, ba cổng ra đường (bắc = đường trên, đông = đường dưới, góc đông-bắc = đường giữa).
 - Lính: mỗi 30s, mỗi đường 3 cận + 1 xa. Đi theo waypoint, đánh mục tiêu gần nhất.
-- Rừng giữa: 4 bãi quái thường (hồi 60s), Buff Đỏ, Buff Xanh (hồi 120s, buff 90s), **Boss Vết Nứt** (xuất hiện phút 8, hồi 240s).
-  - Buff Đỏ: đánh thường thiêu đốt + làm chậm 15%.
-  - Buff Xanh: −20% hồi chiêu.
-  - Boss: đội hạ được nhận 1 "Sứ giả Vết Nứt" đẩy đường giữa hai lane trong 60s.
-- Bụi cỏ: ở trong bụi thì địch ngoài bụi không thấy.
+
+### Bụi cỏ
+
+- Ở trong bụi thì địch ngoài bụi không thấy. Đặt có chủ đích: cạnh các lối vào rừng (phía đường và phía rừng), dải ngoài mép đường (phía sau lưng đường), bốn cửa hố boss, dọc/trong sông, quanh bãi quái, mép đường giữa gần quảng trường.
 - Sương mù: mỗi phe chỉ thấy vùng trong tầm nhìn của tướng (1200px), lính (800px), trụ (1000px) phe mình.
 - Thắng: phá nhà chính địch.
 

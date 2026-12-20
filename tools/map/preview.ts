@@ -1,5 +1,5 @@
 // ASCII preview of the Rift map. Run: npx tsx tools/map/preview.ts [--small]
-// Legend: # wall, . lane/base floor, , jungle floor, ~ river, " bush,
+// Legend: # wall, . lane/base floor (3 lanes: top, mid diagonal, bot), , jungle floor, ~ neutral river, " bush,
 //         T tower, N nexus, J jungle camp, B boss, F fountain.
 import { RIFT_MAP } from '../../shared/src/map/index';
 import type { MapDef } from '../../shared/src/types/map';

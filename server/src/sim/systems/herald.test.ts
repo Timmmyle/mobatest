@@ -2,7 +2,7 @@
  * Rift Herald (M5): boss reward for the killing team, lane choice, structure-first AI, towers treat it
  * like a minion, despawn after its duration.
  */
-import { HERALD_DURATION_MS, JUNGLE_CAMPS, type JungleCampDef, type MapDef, type Stats } from '@rift/shared';
+import { HERALD_DURATION_MS, JUNGLE_CAMPS, RIFT_MAP, type JungleCampDef, type MapDef, type Stats } from '@rift/shared';
 import { describe, expect, it } from 'vitest';
 import { ofType, put, tough } from '../fixtures/skillKit';
 import { TEST_MAP, tileCenter } from '../fixtures/testMap';
@@ -74,6 +74,20 @@ describe('rift herald', () => {
     const seen = new Set<string>();
     for (let s = 1; s <= 12; s++) seen.add(pick(s));
     expect(seen).toEqual(new Set(['top', 'bot']));
+  });
+
+  it('rift map (3 lanes): ties pick any of top / mid / bot; the lane with the fewest enemy towers wins', () => {
+    const pick = (seed: number) => heraldLane(new World({ map: RIFT_MAP, seed, campDefs: {}, minions: false }), 'blue')!.id;
+    const seen = new Set<string>();
+    for (let s = 1; s <= 30; s++) seen.add(pick(s));
+    expect(seen).toEqual(new Set(['top', 'mid', 'bot']));
+    // red loses its mid outer tower → the blue herald goes mid, from the blue mid minion spawn
+    const w = new World({ map: RIFT_MAP, seed: 3, campDefs: {}, minions: false });
+    w.npcs.delete('red-mid-outer');
+    const h = spawnHerald(w, 'blue', HERALD_STATS, HERALD_DURATION_MS)!;
+    expect(h.minion!.lane).toBe('mid');
+    const spawn = RIFT_MAP.bases.blue.minionSpawn.mid;
+    expect(Math.hypot(h.x - spawn.x, h.y - spawn.y)).toBeLessThan(80);
   });
 
   it('pushes: attacks the tower first (not the hero next to it); the tower shoots the herald, not the hero', () => {

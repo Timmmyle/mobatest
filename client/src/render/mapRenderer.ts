@@ -56,6 +56,62 @@ export class MapView {
   }
 }
 
+const tileAt = (map: MapDef, c: number, r: number): string => map.tiles[r]?.[c] ?? '#';
+
+/** River tile: deep centre, lighter shallows, foam on the banks and diagonal ripples so it reads as flowing water. */
+function drawRiver(ctx: CanvasRenderingContext2D, map: MapDef, c: number, r: number, x: number, y: number): void {
+  const w = (dc: number, dr: number): boolean => tileAt(map, c + dc, r + dr) === '~';
+  const n = w(0, -1);
+  const s = w(0, 1);
+  const e = w(1, 0);
+  const wst = w(-1, 0);
+  const deep = n && s && e && wst && w(-1, -1) && w(1, -1) && w(-1, 1) && w(1, 1);
+  if (deep) {
+    ctx.fillStyle = 'rgba(10,30,80,0.28)';
+    ctx.fillRect(x, y, PX, PX);
+  }
+  // Flow ripples: short dashes slanted down-right (river runs top-left -> bottom-right).
+  const h = hash(c, r, 3);
+  ctx.fillStyle = 'rgba(255,255,255,0.28)';
+  const ry = y + 3 + (h % 9);
+  const rx = x + ((h >>> 5) % 8);
+  ctx.fillRect(rx, ry, 4, 1);
+  ctx.fillRect(rx + 4, ry + 1, 3, 1);
+  ctx.fillStyle = 'rgba(190,225,255,0.18)';
+  ctx.fillRect(x + ((h >>> 9) % 10), y + ((h >>> 13) % 12), 3, 1);
+  // Bank foam / wet sand strip on every side that borders land (not wall: the wall shadow handles that).
+  const bank = (dc: number, dr: number): boolean => {
+    const t = tileAt(map, c + dc, r + dr);
+    return t !== '~' && t !== '#';
+  };
+  ctx.fillStyle = 'rgba(235,248,255,0.7)';
+  if (bank(0, -1)) ctx.fillRect(x, y, PX, 2);
+  if (bank(0, 1)) ctx.fillRect(x, y + PX - 2, PX, 2);
+  if (bank(-1, 0)) ctx.fillRect(x, y, 2, PX);
+  if (bank(1, 0)) ctx.fillRect(x + PX - 2, y, 2, PX);
+  ctx.fillStyle = 'rgba(30,60,110,0.35)';
+  if (bank(0, 1)) ctx.fillRect(x, y + PX - 4, PX, 2);
+  if (bank(1, 0)) ctx.fillRect(x + PX - 4, y, 2, PX);
+}
+
+/** Lane tile: flagstone paving (mortar grid, offset every other row) with darker edges against the jungle. */
+function drawLane(ctx: CanvasRenderingContext2D, map: MapDef, c: number, r: number, x: number, y: number): void {
+  ctx.fillStyle = 'rgba(70,52,28,0.22)';
+  ctx.fillRect(x, y + 7, PX, 1);
+  ctx.fillRect(x, y + 15, PX, 1);
+  const off = (r & 1) * 8;
+  ctx.fillRect(x + off + 3, y, 1, 7);
+  ctx.fillRect(x + ((off + 8) & 15) + 3, y + 8, 1, 7);
+  ctx.fillStyle = 'rgba(255,240,200,0.10)';
+  ctx.fillRect(x + off + 4, y + 1, 5, 1);
+  const grass = (dc: number, dr: number): boolean => tileAt(map, c + dc, r + dr) === ',';
+  ctx.fillStyle = 'rgba(40,70,30,0.35)';
+  if (grass(0, -1)) ctx.fillRect(x, y, PX, 2);
+  if (grass(0, 1)) ctx.fillRect(x, y + PX - 2, PX, 2);
+  if (grass(-1, 0)) ctx.fillRect(x, y, 2, PX);
+  if (grass(1, 0)) ctx.fillRect(x + PX - 2, y, 2, PX);
+}
+
 function drawGround(ctx: CanvasRenderingContext2D, map: MapDef): void {
   const wall = (c: number, r: number) => (map.tiles[r]?.[c] ?? '#') === '#';
   for (let r = 0; r < map.rows; r++) {
@@ -75,7 +131,9 @@ function drawGround(ctx: CanvasRenderingContext2D, map: MapDef): void {
         ctx.fillStyle = h & 0x10000 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.10)';
         ctx.fillRect(x + (h % 15), y + ((h >>> 8) % 15), 1 + (h & 1), 1);
       }
-      if (ch === ',') {
+      if (ch === '.') {
+        drawLane(ctx, map, c, r, x, y);
+      } else if (ch === ',') {
         for (let i = 0; i < 2; i++) {
           const h = hash(c, r, 9 + i);
           const tx = x + 2 + (h % 12);
@@ -85,9 +143,7 @@ function drawGround(ctx: CanvasRenderingContext2D, map: MapDef): void {
           ctx.fillRect(tx + 2, ty + 1, 1, 1);
         }
       } else if (ch === '~') {
-        ctx.fillStyle = 'rgba(255,255,255,0.18)';
-        const h = hash(c, r, 3);
-        ctx.fillRect(x + (h % 8), y + 4 + ((h >>> 5) % 3) * 3, 5, 1);
+        drawRiver(ctx, map, c, r, x, y);
       } else if (ch === '"') {
         ctx.fillStyle = '#17491f';
         ctx.fillRect(x, y, PX, PX);

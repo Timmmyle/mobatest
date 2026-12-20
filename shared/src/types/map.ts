@@ -7,15 +7,15 @@ import type { Team, Vec2 } from './common';
  */
 export type TileChar = '#' | '.' | ',' | '"' | '~';
 
-/** Lane id. */
-export type LaneId = 'top' | 'bot';
+/** Lane id. 'mid' = diagonal lane between the bases; the neutral river is not a lane. */
+export type LaneId = 'top' | 'mid' | 'bot';
 
 /** One team's base. */
 export interface BaseDef {
   nexus: Vec2;
   /** Fountain center (heal + shop zone). */
   fountain: Vec2;
-  /** Hero spawn points (3). */
+  /** Hero spawn points (TEAM_SIZE). */
   heroSpawns: readonly Vec2[];
   /** Minion spawn point per lane. */
   minionSpawn: Record<LaneId, Vec2>;

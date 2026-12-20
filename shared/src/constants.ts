@@ -16,9 +16,9 @@ export const ART_TILE = 16;
 export const ART_SCALE = 3;
 /** 1 tile in world px. */
 export const TILE = ART_TILE * ART_SCALE; // 48
-/** Map size in tiles (GAME_DESIGN §5, "~90×60"). */
-export const MAP_COLS = 90;
-export const MAP_ROWS = 60;
+/** Map size in tiles (GAME_DESIGN §5): square 80x80. */
+export const MAP_COLS = 80;
+export const MAP_ROWS = 80;
 
 // ── Network / rooms ──────────────────────────────────────────────────────────
 export const DEFAULT_SERVER_PORT = 2567;

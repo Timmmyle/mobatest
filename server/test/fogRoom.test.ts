@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ColyseusTestServer } from '@colyseus/testing';
-import { C2S, ROOM_MATCH, S2C, TILE, type CastFxEvent, type DamageEvent } from '@rift/shared';
+import { C2S, ROOM_MATCH, S2C, TILE, isBushAt, isWalkableAt, type CastFxEvent, type DamageEvent } from '@rift/shared';
 import { createGameServer } from '../src/app';
 import { heroIdOf, type MatchRoom } from '../src/rooms/MatchRoom';
 import { spawnWave } from '../src/sim/systems/minions';
@@ -84,8 +84,12 @@ describe('MatchRoom fog of war (M5)', () => {
     for (const m of hiddenMonsters) expect(blue.state.units.has(m.id)).toBe(false);
     expect(clientUnits(blue)).toEqual(expectUnits('blue'));
 
-    // walk blue next to a monster: it appears for blue
-    const m = hiddenMonsters[0]!;
+    // walk blue next to a monster: it appears for blue. Pick one far from red towers (on the 3-lane map
+    // some camps sit inside a tower's range: the tower would shoot blue and leak red projectiles below)
+    const outOfRedTowerRange = (u: { x: number; y: number }) =>
+      [...w.npcs.values()].every((t) => !t.structure || t.team !== 'red' || Math.hypot(t.x - u.x, t.y - u.y) > t.structure.range + 150);
+    const m = hiddenMonsters.find((u) => outOfRedTowerRange({ x: u.x + 200, y: u.y }))!;
+    expect(m).toBeDefined();
     w.devTeleport(bid, { x: m.x + 200, y: m.y });
     await patches(3);
     expect(blue.state.units.has(m.id)).toBe(true);
@@ -126,7 +130,15 @@ describe('MatchRoom fog of war (M5)', () => {
 
     // bring red into blue's vision: position and hp arrive
     const bh = w.heroes.get(bid)!;
-    w.devTeleport(rid, { x: bh.x + 400, y: bh.y });
+    // 400px away on open ground (not in a bush: a hider in a bush stays hidden)
+    const spots = [
+      { x: bh.x + 400, y: bh.y },
+      { x: bh.x - 400, y: bh.y },
+      { x: bh.x, y: bh.y + 400 },
+      { x: bh.x, y: bh.y - 400 },
+    ];
+    const spot = spots.find((p) => isWalkableAt(w.map, p.x, p.y) && !isBushAt(w.map, p.x, p.y)) ?? spots[0]!;
+    w.devTeleport(rid, spot);
     await patches(3);
     expect(blue.state.heroes.get(rid)!.x).toBeCloseTo(w.heroes.get(rid)!.x);
     expect(blue.state.heroes.get(rid)!.hp).toBeGreaterThan(0);
@@ -159,21 +171,22 @@ describe('MatchRoom fog of war (M5)', () => {
     const bid = heroIdOf(blue.sessionId);
     const rid = heroIdOf(red.sessionId);
     const w = room.world;
-    // bush "near blue buff" (cols 20–22, rows 20–22)
-    w.devTeleport(rid, px(22, 21));
-    w.devTeleport(bid, { x: px(22, 21).x + 320, y: px(22, 21).y });
+    // bush "near the blue buff" (cols 16–17, rows 48–50; open jungle floor east of it)
+    w.devTeleport(rid, px(17, 49));
+    w.devTeleport(bid, { x: px(17, 49).x + 320, y: px(17, 49).y });
     await patches(3);
     expect(w.heroes.get(rid)!.inBush).toBe(true);
     expect(blue.state.heroes.get(rid)!.x).toBeUndefined();
     expect(red.state.heroes.get(bid)!.x).toBeCloseTo(w.heroes.get(bid)!.x); // the hider sees out
-    w.devTeleport(bid, px(20, 21));
+    w.devTeleport(bid, px(16, 49));
     await patches(3);
     expect(w.heroes.get(bid)!.inBush).toBe(true);
     expect(blue.state.heroes.get(rid)!.x).toBeCloseTo(w.heroes.get(rid)!.x);
     for (const c of [blue, red]) await c.leave();
   });
 
-  it('perf: 6 clients (3v3) + ~50 minions + jungle — per-client views and encoding stay cheap', async () => {
+  // 80 real 50 ms room ticks take ~5 s of wall clock on their own: the default 5 s timeout is too tight
+  it('perf: 6 clients (3v3) + ~50 minions + jungle — per-client views and encoding stay cheap', { timeout: 15_000 }, async () => {
     const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { seed: 13 });
     const clients = [];
     for (let i = 0; i < 6; i++) {
