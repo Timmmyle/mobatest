@@ -55,10 +55,13 @@ function unitFilterOf(skill: SkillDef): TargetFilter {
   return { team: 'enemy' };
 }
 
-/** Resolves the target of a unit-targeted skill: targetId if valid, else nearest to the cursor within the pick radius. */
+/**
+ * Resolves the target of a unit-targeted skill: targetId if valid, else nearest to the cursor within
+ * the pick radius. Only units the caster's team sees (World vision: fog / bush) – fog cheat guard.
+ */
 function pickTarget(world: World, hero: SimHero, filter: TargetFilter, cast: QueuedCast): SimUnit | undefined {
   const ok = (u: SimUnit | undefined): u is SimUnit =>
-    !!u && matchesFilter(hero.id, hero.team, u, filter) && isTargetableBy(hero.team, u);
+    !!u && matchesFilter(hero.id, hero.team, u, filter) && isTargetableBy(hero.team, u) && world.vision.canSeeUnit(hero.team, u);
   if (cast.targetId) {
     const u = world.getUnit(cast.targetId);
     if (ok(u)) return u;

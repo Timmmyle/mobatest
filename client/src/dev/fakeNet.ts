@@ -19,7 +19,7 @@ function blankHero(id: string, defId: string, name: string, team: Team, x: numbe
   return {
     id, kind: 'hero', defId, team, x, y, facing: 0, hp: 600, maxHp: 600, shield: 0, dead: false, statuses: [],
     sessionId: id, name, level: 1, xp: 0, gold: 500, skillPoints: 1,
-    skillRanks: [0, 0, 0], cooldownEnds: [0, 0, 0], items: ['', '', ''], kills: 0, deaths: 0, assists: 0, cs: 0,
+    skillRanks: [0, 0, 0], cooldownEnds: [0, 0, 0], items: Array<string>(ITEM_SLOTS).fill(''), kills: 0, deaths: 0, assists: 0, cs: 0,
     respawnAt: 0, connected: true, isLocal, attackTargetId: '', attackingAt: -1e9, castingUntil: 0, channelUntil: 0, heroId: defId,
   };
 }

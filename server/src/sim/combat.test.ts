@@ -43,6 +43,13 @@ function put(h: SimHero, x: number, y = Y): void {
   h.y = y;
 }
 
+/** Allied (blue) hero standing near `target` so blue sees it (attacks need vision). */
+function spotter(w: World, target: SimHero): SimHero {
+  const s = w.addHero({ id: 'spot', team: 'blue' });
+  put(s, target.x - 300, target.y);
+  return s;
+}
+
 /** Makes a hero a punching bag that never dies. */
 function tough(h: SimHero): void {
   h.stats = { ...h.stats, maxHp: 1e7 };
@@ -149,6 +156,7 @@ describe('basic attack – targeting and range', () => {
       tough(b);
       put(a, 300);
       put(b, 300 + 3000); // too far to reach in 3s at ~340px/s
+      spotter(w, b); // outside a's vision radius: an ally keeps b visible (fog rule)
       w.enqueueAttack('a', { targetId: 'b' });
       run(w, 20);
       expect(a.chasing).toBe(true);
@@ -162,6 +170,7 @@ describe('basic attack – targeting and range', () => {
       tough(b);
       put(a, 300);
       put(b, 300 + 3000);
+      spotter(w, b);
       for (let i = 0; i < 25; i++) {
         // 5s of holding
         w.enqueueAttack('a', { targetId: 'b' });

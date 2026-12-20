@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { ITEMS, RIFT_MAP } from '@rift/shared';
+import { ITEMS, ITEM_SLOTS, RIFT_MAP } from '@rift/shared';
 import { buyBlock, inShopZone, itemStatLines, parseIcon, sellValue, shopFailText, suitsClass, usedSlots } from './shopLogic';
 
-const ok = { gold: 5000, items: ['', '', ''], inShop: true, dead: false };
+const empty = (): string[] => Array.from({ length: ITEM_SLOTS }, () => '');
+const ok = { gold: 5000, items: empty(), inShop: true, dead: false };
 
 describe('buyBlock', () => {
   it('allows a buy at home with gold and a free slot', () => {
@@ -19,14 +20,15 @@ describe('buyBlock', () => {
     expect(buyBlock('kiem_han_thach', { ...ok, gold: ITEMS.kiem_han_thach!.cost - 1 })).toBe('gold');
     expect(buyBlock('kiem_han_thach', { ...ok, gold: ITEMS.kiem_han_thach!.cost })).toBeNull();
   });
-  it('refuses when all 3 slots are full', () => {
-    expect(buyBlock('kiem_han_thach', { ...ok, items: ['a', 'b', 'c'] })).toBe('slots');
+  it('refuses when all ITEM_SLOTS slots are full', () => {
+    expect(buyBlock('kiem_han_thach', { ...ok, items: empty().map((_, i) => 'x' + i) })).toBe('slots');
+    expect(buyBlock('kiem_han_thach', { ...ok, items: empty().map((_, i) => (i === 0 ? '' : 'x' + i)) })).toBeNull();
   });
   it('refuses a duplicate of an item with a passive only', () => {
     const withPassive = Object.values(ITEMS).find((i) => i.passive)!;
     const plain = Object.values(ITEMS).find((i) => !i.passive)!;
-    expect(buyBlock(withPassive.id, { ...ok, items: [withPassive.id, '', ''] })).toBe('duplicate');
-    expect(buyBlock(plain.id, { ...ok, items: [plain.id, '', ''] })).toBeNull();
+    expect(buyBlock(withPassive.id, { ...ok, items: [withPassive.id, ...empty().slice(1)] })).toBe('duplicate');
+    expect(buyBlock(plain.id, { ...ok, items: [plain.id, ...empty().slice(1)] })).toBeNull();
   });
 });
 

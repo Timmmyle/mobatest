@@ -157,9 +157,9 @@ export class World {
   private warned = new Set<string>();
   /** Duration of the last step() in ms (performance monitoring; not used by game logic). */
   lastStepMs = 0;
-  /** Duration of the vision system in the last step() (ms, monitoring). */
+  /** Duration of the two vision updates (start of tick for the AI + system 14) in the last step() (ms, monitoring). */
   lastVisionMs = 0;
-  /** Fog of war / bushes (system 14): what each team sees. Read by the room only. */
+  /** Fog of war / bushes: what each team sees. Read by the room (client filter) and by every AI / attack / cast target check. */
   readonly vision: VisionState;
 
   constructor(options: WorldOptions) {
@@ -497,6 +497,10 @@ export class World {
   step(): void {
     if (this.phase === 'ended') return;
     const t0 = performance.now();
+    // vision for the AI of this tick (bots, minions, towers, summons, monsters, attack / cast checks):
+    // positions may have changed since the last step (joins, tests, room edits), so recompute here too.
+    this.vision.update(this);
+    const tvStart = performance.now() - t0;
     // 0 bots: think and queue commands like a client would (consumed by the input system below)
     botSystem(this);
     // 1 input (+ attack / stopAttack / levelSkill / recall / buy / sell commands)
@@ -528,11 +532,11 @@ export class World {
     // 13 spawners (jungle camps, minion waves)
     jungleSpawnSystem(this);
     minionSpawnSystem(this);
-    // 14 vision (fog of war, bushes: what each team may receive). 15 victory: endMatch() is called
+    // 14 vision (fog of war, bushes: what each team may receive, and what AI may target next tick). 15 victory: endMatch() is called
     // when a nexus dies (step 11).
     const tv = performance.now();
     visionSystem(this);
-    this.lastVisionMs = performance.now() - tv;
+    this.lastVisionMs = performance.now() - tv + tvStart;
     this.tick++;
     this.timeMs += TICK_MS;
     this.lastStepMs = performance.now() - t0;

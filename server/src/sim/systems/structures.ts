@@ -18,7 +18,9 @@
  *  2. Otherwise keep the current target while it stays valid and in range.
  *  3. Otherwise the nearest non-hero enemy (minion / summon / herald), then the nearest hero.
  * Consecutive shots at the same hero deal +TOWER_RAMP_PER_HIT each (towerDamage); the count resets
- * when the tower changes target. Neutral monsters are ignored.
+ * when the tower changes target. Neutral monsters are ignored. Only units the tower's team sees
+ * (World vision: fog, bush, stealth) are acquired or kept; a target that hides is dropped (a shot
+ * already in flight still lands).
  * Destroyed tower: TOWER_GOLD_TEAM to every hero of the other team + `announce towerDestroyed`.
  * Destroyed nexus: World.endMatch(other team).
  */
@@ -168,9 +170,9 @@ function inTowerRange(tower: SimNpc, u: SimUnit, range: number): boolean {
   return edgeDistance(tower, u) <= range;
 }
 
-function validTarget(tower: SimNpc, u: SimUnit | undefined, range: number): u is SimUnit {
+function validTarget(world: World, tower: SimNpc, u: SimUnit | undefined, range: number): u is SimUnit {
   if (!u || u.team === tower.team || u.team === 'neutral' || STRUCTURE_KINDS.has(u.kind)) return false;
-  if (!isTargetableBy(tower.team, u)) return false;
+  if (!isTargetableBy(tower.team, u) || !world.vision.canSeeUnit(tower.team as Team, u)) return false;
   return inTowerRange(tower, u, range);
 }
 
@@ -180,7 +182,7 @@ function pickTarget(world: World, tower: SimNpc, range: number): SimUnit | undef
   let bestHero: SimUnit | undefined;
   let bestHeroD = Infinity;
   for (const u of world.allUnits()) {
-    if (!validTarget(tower, u, range)) continue;
+    if (!validTarget(world, tower, u, range)) continue;
     const d = Math.hypot(u.x - tower.x, u.y - tower.y);
     if (isHero(u)) {
       if (d < bestHeroD) {
@@ -205,14 +207,14 @@ function towerAi(world: World, tower: SimNpc, info: StructureInfo): void {
     const victim = world.heroes.get(hit.victimId);
     if (!attacker || !victim || victim.team !== tower.team || attacker.team === tower.team) continue;
     if (victim.dead || !inTowerRange(tower, victim, range)) continue;
-    if (!validTarget(tower, attacker, range)) continue;
+    if (!validTarget(world, tower, attacker, range)) continue;
     aggro = attacker;
     break;
   }
   let target: SimUnit | undefined = aggro;
   if (!target) {
     const cur = tower.targetId ? world.getUnit(tower.targetId) : undefined;
-    target = validTarget(tower, cur, range) ? cur : pickTarget(world, tower, range);
+    target = validTarget(world, tower, cur, range) ? cur : pickTarget(world, tower, range);
   }
   if (!target) {
     tower.targetId = '';

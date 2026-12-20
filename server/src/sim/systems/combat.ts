@@ -1,7 +1,8 @@
 /*
  * System 7 – combat (basic attacks). GAME_DESIGN §3:
  *  - `attack {targetId}` locks an enemy; `attack {point}` locks the enemy nearest `point`
- *    within BASIC_ATTACK_PICK_RADIUS; `stopAttack` releases the lock.
+ *    within BASIC_ATTACK_PICK_RADIUS; `stopAttack` releases the lock. Only enemies the hero's team
+ *    sees can be locked (fog / bush / stealth, World vision); the lock drops when the target hides.
  *  - Range is measured edge to edge (center distance − both radii).
  *  - Out of range → the movement system walks toward the target (auto-approach, no pathfinding).
  *  - In range and not moving by WASD → attack timer: windup (~30% of the period), then the
@@ -31,9 +32,16 @@ export function edgeDistance(a: { x: number; y: number; radius: number }, b: { x
   return Math.hypot(b.x - a.x, b.y - a.y) - a.radius - b.radius;
 }
 
-/** Can `attacker` target `target` with a basic attack? (alive enemy, not untargetable, not stealthed) */
-export function isAttackableBy(attacker: { team: Team; id: string }, target: SimUnit | undefined): target is SimUnit {
-  return !!target && target.team !== attacker.team && target.id !== attacker.id && isTargetableBy(attacker.team, target);
+/**
+ * Can `attacker` target `target` with a basic attack? Alive enemy, not untargetable, not stealthed,
+ * and visible to the attacker's team (World vision: fog, bush) – the fog cheat guard for players and
+ * the same rule for bots. A taunted hero may always attack its taunter.
+ */
+export function isAttackableBy(world: World, attacker: SimUnit & { team: Team }, target: SimUnit | undefined): target is SimUnit {
+  if (!target || target.team === attacker.team || target.id === attacker.id || !isTargetableBy(attacker.team, target)) return false;
+  if (world.vision.canSeeUnit(attacker.team, target)) return true;
+  const taunt = statusOf(attacker, 'taunt');
+  return !!taunt && taunt.sourceId === target.id;
 }
 
 /** Milliseconds between two basic attacks. */
@@ -53,7 +61,7 @@ export function pickEnemyNear(world: World, attacker: SimHero, point: Vec2, radi
   let best: SimUnit | undefined;
   let bestD = Infinity;
   for (const u of world.allUnits()) {
-    if (!isAttackableBy(attacker, u)) continue;
+    if (!isAttackableBy(world, attacker, u)) continue;
     const d = Math.hypot(u.x - point.x, u.y - point.y) - u.radius;
     if (d <= radius && d < bestD) {
       bestD = d;
@@ -66,7 +74,7 @@ export function pickEnemyNear(world: World, attacker: SimHero, point: Vec2, radi
 /** Applies one validated `attack` command. Invalid / missing target → no change. */
 export function applyAttackCommand(world: World, hero: SimHero, cmd: { targetId?: string; point?: Vec2 }): void {
   let target: SimUnit | undefined = cmd.targetId ? world.getUnit(cmd.targetId) : undefined;
-  if (!isAttackableBy(hero, target)) target = cmd.point ? pickEnemyNear(world, hero, cmd.point) : undefined;
+  if (!isAttackableBy(world, hero, target)) target = cmd.point ? pickEnemyNear(world, hero, cmd.point) : undefined;
   if (!target) return;
   if (target.id !== hero.attackTargetId) {
     cancelWindup(hero);
@@ -122,7 +130,7 @@ export function combatSystem(world: World): void {
       continue;
     }
     const target = world.getUnit(hero.attackTargetId);
-    if (!isAttackableBy(hero, target)) {
+    if (!isAttackableBy(world, hero, target)) {
       clearAttack(hero);
       continue;
     }

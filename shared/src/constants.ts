@@ -80,7 +80,7 @@ export const MINION_GOLD = { melee: 20, ranged: 15 } as const;
 export const HERO_KILL_GOLD = 300;
 /** Tower gold, to every hero of the destroying team. */
 export const TOWER_GOLD_TEAM = 150;
-export const ITEM_SLOTS = 3;
+export const ITEM_SLOTS = 5;
 /** Shop usable within this radius of own nexus. */
 export const SHOP_RADIUS = 600;
 /** TBD: fraction of cost refunded on sell (not in GAME_DESIGN). */

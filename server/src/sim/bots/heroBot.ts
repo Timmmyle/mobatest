@@ -40,6 +40,12 @@
  *    otherwise plays the nearest lane; low HP with only too-strong camps up → recall. Laner: takes an
  *    own-side camp within BOT_LANER_CAMP_RANGE when its lane has no allied wave, HP is fine and the
  *    camp is not a buff of a team that has a jungler bot, then walks back to lane.
+ *  - vision: bots only target, chase, cast at and fear what their team sees (World vision: fog, bush,
+ *    stealth). Memory: an enemy hero the team SAW vanish into a bush (visible on the previous tick, last
+ *    seen ≤ ~1.5 tiles from a bush, within BOT_BUSH_CHECK_RANGE) is remembered for BOT_BUSH_MEMORY_MS;
+ *    a healthy bot (HP ≥ BOT_BUSH_CHECK_HP, not farming a camp, spot outside dangerous towers, no visible
+ *    hero to answer) walks into that bush, which reveals the hero by the bush rules. An enemy that
+ *    entered a bush unseen stays unknown.
  * Every random choice uses the bot's own Rng seeded from the match seed + hero id.
  */
 import {
@@ -53,6 +59,7 @@ import {
   type SkillSlot,
   type Vec2,
   FOUNTAIN_RADIUS,
+  TICK_MS,
 } from '@rift/shared';
 import { Rng } from '../rng';
 import {
@@ -86,6 +93,9 @@ import {
   BOT_LANER_CAMP_RANGE,
   BOT_STUCK_LONG_DIST,
   BOT_STUCK_LONG_MS,
+  BOT_BUSH_CHECK_HP,
+  BOT_BUSH_CHECK_RANGE,
+  BOT_BUSH_MEMORY_MS,
   SIDESTEP_MS,
   STUCK_CHECK_MS,
   STUCK_MIN_MOVE,
@@ -235,6 +245,10 @@ export class HeroBot {
   private moveAnchorY = 0;
   private moveAnchorAt = -1;
   private lastWalkTick = -2;
+  /** Last position where each enemy hero was seen (only while it is visible to the bot's team). */
+  private readonly lastSeen = new Map<string, { x: number; y: number; at: number }>();
+  /** Bush to check: an enemy hero the team SAW vanish into it (BOT_BUSH_MEMORY_MS). */
+  hunt: { id: string; x: number; y: number; until: number } | null = null;
 
   constructor(world: World, heroId: string, opts: BotOptions = {}) {
     this.world = world;
@@ -270,10 +284,13 @@ export class HeroBot {
     if (hero.dead) {
       this.mode = 'lane';
       this.attackId = '';
+      this.lastSeen.clear();
+      this.hunt = null;
       this.dropCamp();
       this.nav.invalidate();
       return;
     }
+    this.updateMemory(hero);
     const hpPct = hero.hp / Math.max(1, hero.stats.maxHp);
     if (this.mode === 'lane' && hpPct < BOT_RETREAT_HP) {
       this.mode = 'retreat';
@@ -313,6 +330,8 @@ export class HeroBot {
       }
       return;
     }
+    // an enemy hero we saw slip into a bush: go and check it (reveals it per the bush rules)
+    if (this.checkBush(hero, danger)) return;
     // jungle camp (jungler, or a laner with nothing to do on its lane)
     const camp = this.campTask(hero, danger);
     if (camp) {
@@ -456,7 +475,7 @@ export class HeroBot {
 
   private enemyHeroes(hero: SimHero): SimHero[] {
     const out: SimHero[] = [];
-    for (const h of this.world.heroes.values()) if (h.team !== hero.team && isTargetableBy(hero.team, h)) out.push(h);
+    for (const h of this.world.heroes.values()) if (h.team !== hero.team && isTargetableBy(hero.team, h) && this.world.vision.canSeeUnit(hero.team, h)) out.push(h);
     return out;
   }
 
@@ -539,6 +558,7 @@ export class HeroBot {
     let anyHeroD = Infinity;
     for (const u of world.allUnits()) {
       if (u.team === hero.team || u.team === 'neutral' || u.invulnerable || !isTargetableBy(hero.team, u)) continue;
+      if (!world.vision.canSeeUnit(hero.team, u)) continue; // fog / bush: bots only know what their team sees
       const d = edge(hero, u);
       if (d > engage) continue;
       if (u.kind === 'tower' || u.kind === 'nexus') {
@@ -614,6 +634,67 @@ export class HeroBot {
       if (pr.dist < 400 && pr.s > front) front = pr.s;
     }
     return front;
+  }
+
+  // ── bush memory ──
+
+  /**
+   * Remembers where visible enemy heroes are; one that was visible on the previous tick and is now
+   * hidden next to / in a bush (not dead, not far away) becomes the bush to check. Enemies the team
+   * never saw stay unknown: nothing here reads the position of a hidden hero.
+   */
+  private updateMemory(hero: SimHero): void {
+    const world = this.world;
+    const now = world.timeMs;
+    for (const h of world.heroes.values()) {
+      if (h.team === hero.team) continue;
+      if (h.dead) {
+        this.lastSeen.delete(h.id);
+        if (this.hunt?.id === h.id) this.hunt = null;
+        continue;
+      }
+      if (isTargetableBy(hero.team, h) && world.vision.canSeeUnit(hero.team, h)) {
+        const seen = this.lastSeen.get(h.id);
+        if (seen) {
+          seen.x = h.x;
+          seen.y = h.y;
+          seen.at = now;
+        } else this.lastSeen.set(h.id, { x: h.x, y: h.y, at: now });
+        if (this.hunt?.id === h.id) this.hunt = null;
+        continue;
+      }
+      const seen = this.lastSeen.get(h.id);
+      if (!seen) continue;
+      this.lastSeen.delete(h.id);
+      if (now - seen.at > TICK_MS * 2) continue; // not a fresh disappearance
+      if (Math.hypot(seen.x - hero.x, seen.y - hero.y) > BOT_BUSH_CHECK_RANGE) continue;
+      const spot = bushSpotNear(world, seen);
+      if (!spot) continue; // vanished into the fog / stealth, not into a bush
+      const cur = this.hunt;
+      if (cur && Math.hypot(cur.x - hero.x, cur.y - hero.y) <= Math.hypot(spot.x - hero.x, spot.y - hero.y)) continue;
+      this.hunt = { id: h.id, x: spot.x, y: spot.y, until: seen.at + BOT_BUSH_MEMORY_MS };
+    }
+  }
+
+  /** Walks into the remembered bush while healthy and safe; false = nothing to check (or gave up). */
+  private checkBush(hero: SimHero, danger: readonly SimNpc[]): boolean {
+    const h = this.hunt;
+    if (!h) return false;
+    const now = this.world.timeMs;
+    const hpPct = hero.hp / Math.max(1, hero.stats.maxHp);
+    if (now > h.until || hpPct < BOT_BUSH_CHECK_HP || this.campEngaged || this.inDanger(danger, h.x, h.y, hero.radius)) {
+      this.hunt = null;
+      return false;
+    }
+    if (Math.hypot(h.x - hero.x, h.y - hero.y) <= hero.radius + 16) {
+      this.hunt = null; // reached the spot and saw nothing (it would have been revealed)
+      return false;
+    }
+    // a visible hero to answer comes first
+    if (this.heroThreat(hero, danger)) return false;
+    this.stopAttack(hero);
+    this.navWalk(hero, h);
+    return true;
   }
 
   // ── jungle ──
@@ -975,6 +1056,28 @@ export class HeroBot {
     this.seq++;
     this.world.enqueueInput(hero.id, { seq: this.seq, move, aim: { x: aim.x, y: aim.y } });
   }
+}
+
+/** Bush tile center nearest to `p` within ~1.5 tiles (undefined = no bush there). */
+function bushSpotNear(world: World, p: Vec2): Vec2 | undefined {
+  const ts = world.map.tileSize;
+  const c0 = Math.floor(p.x / ts);
+  const r0 = Math.floor(p.y / ts);
+  let best: Vec2 | undefined;
+  let bestD = Infinity;
+  for (let r = r0 - 2; r <= r0 + 2; r++) {
+    for (let c = c0 - 2; c <= c0 + 2; c++) {
+      const x = (c + 0.5) * ts;
+      const y = (r + 0.5) * ts;
+      if (world.vision.bushAt(x, y) < 0) continue;
+      const d = Math.hypot(x - p.x, y - p.y);
+      if (d <= ts * 1.6 && d < bestD) {
+        bestD = d;
+        best = { x, y };
+      }
+    }
+  }
+  return best;
 }
 
 function xy(p: Vec2): [number, number] {

@@ -2,7 +2,7 @@
  * Hero bots (M5 part): shopping at home (class items, boots first, cheapest first, upgrades when full)
  * and recall (B) on low HP when no enemy hero is around.
  */
-import { HEROES, ITEMS, ITEM_CLASSES, RECALL_MS, RIFT_MAP, START_GOLD, type HeroDef } from '@rift/shared';
+import { HEROES, ITEMS, ITEM_CLASSES, ITEM_SLOTS, RECALL_MS, RIFT_MAP, START_GOLD, type HeroDef } from '@rift/shared';
 import { describe, expect, it } from 'vitest';
 import { tough } from '../fixtures/skillKit';
 import { FOUNTAIN_RADIUS } from '@rift/shared';
@@ -38,16 +38,20 @@ describe('hero bot – shopping', () => {
     const w = world();
     const h = w.addHero({ id: 'b', team: 'blue', heroId: HERO_IDS[0]! });
     const bot = w.addBot('b');
-    h.gold = 2000;
-    run(w, 40); // 2 s: several shopping rounds
     const wish = bot.wishList(h).map((d) => d.id);
+    // exactly enough for the ITEM_SLOTS cheapest wanted items
+    h.gold = wish.slice(0, ITEM_SLOTS).reduce((s, id) => s + ITEMS[id]!.cost, 0);
+    run(w, 10 * ITEM_SLOTS - 5); // one buy per shopping round (BOT_SHOP_INTERVAL_MS), still at home
     for (const id of h.items) {
       expect(id).not.toBe('');
       expect(ITEM_CLASSES[id]).toContain(h.heroClass);
     }
-    expect(new Set(h.items).size).toBe(3);
-    expect(h.items).toEqual(wish.slice(0, 3));
+    expect(new Set(h.items).size).toBe(ITEM_SLOTS);
+    expect(h.items).toEqual(wish.slice(0, ITEM_SLOTS));
     const before = [...h.items];
+    const home = w.spawnPoint('blue', h.spawnIndex, h.radius); // back in the shop zone
+    h.x = home.x;
+    h.y = home.y;
     h.gold = 10_000;
     run(w, 20);
     expect(bot.stats.sells).toBeGreaterThan(0);

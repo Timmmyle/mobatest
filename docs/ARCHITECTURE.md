@@ -131,7 +131,7 @@ Nguyên tắc:
 | 11 | `death` | Chết: XP/vàng/assist, `onKill`, `onUnitDeathNearby`, zone `onUnitDeath`, đặt `respawnAt` |
 | 12 | `economy` | Vàng thụ động, hồi sinh, về nhà (recall), suối hồi máu, lên cấp |
 | 13 | `spawners` | Đợt lính, quái rừng, buff, boss, sứ giả |
-| 14 | `vision` | Bụi cỏ + sương mù → tập thực thể mỗi phe thấy (`world.vision`, `sim/systems/vision.ts`, M5). Chỉ để room lọc dữ liệu gửi đi; không đổi logic (trụ, lính, quái, bot vẫn chọn mục tiêu theo tầm) |
+| 14 | `vision` | Bụi cỏ + sương mù → tập thực thể mỗi phe thấy (`world.vision`, `sim/systems/vision.ts`, M5). Room dùng để lọc dữ liệu gửi đi; AI (bot, lính, trụ, summon, Sứ giả, quái) và lệnh attack / cast chỉ nhắm được thứ phe mình thấy (§8 "AI theo tầm nhìn"). Tính **hai lần mỗi tick**: đầu tick (trước bước 0 bot, cho AI + kiểm lệnh) và ở bước 14 (cho room) |
 | 15 | `victory` | Nhà chính vỡ → `phase = 'ended'`, `gameOver` |
 | 16 | `sync` | Ghi World → schema, gửi event đã gom |
 
@@ -583,7 +583,7 @@ Rex: như §6.8 (`onBasicAttack everyNth: 6 replaceAttack cone`; ult `channel` `
 
 **Cơ chế đã có sẵn từ trước (chỉ thêm test)**: aura, taunt (tướng), knockback/pull, silence, circle tại caster, mark exclusive + `damagePerMarkStack`, projectile `onEnd` + dash tới điểm, blink, hook chiêu `onKill` + `cooldown reset`, `casterInBush`, zone `whileInside` (status/buff), `nearsight` trong vision, delay + telegraph, `atMaxStacks`, `everyNth` + `replaceAttack`, channel `attackSpeedTicks` + `aim: 'live'`. **Không cần `custom`** cho 5 tướng này.
 
-**Còn thiếu / để sau**: client chưa hiện `hpRegen` (không có trong `HeroView`; ô chỉ số đồ ở `client/src/ui/shopLogic.ts` cần thêm nhãn "Hồi máu" để hiện `stats.hpRegen` của đồ); hồi nội tại (`cooldownMs` của hook) chưa đồng bộ cho client; bot chưa xét sương mù/`nearsight` khi chọn mục tiêu (vẫn theo tầm, như trụ/lính).
+**Còn thiếu / để sau**: client chưa hiện `hpRegen` (không có trong `HeroView`; ô chỉ số đồ ở `client/src/ui/shopLogic.ts` cần thêm nhãn "Hồi máu" để hiện `stats.hpRegen` của đồ); hồi nội tại (`cooldownMs` của hook) chưa đồng bộ cho client. (Bot, trụ, lính nay chọn mục tiêu theo tầm nhìn của phe – §8 "AI theo tầm nhìn"; `nearsight` làm phe bị dính thấy ít hơn nên cũng giới hạn bot.)
 
 ## 7. Protocol (`shared/src/protocol.ts`)
 
@@ -620,7 +620,7 @@ T5.1/T6.1: `MatchState.units` chứa lính (kind `minion`, `defId` `melee`|`rang
 
 T4.1 thêm: `UnitState.invulnerable`, `UnitState.targetId` (mục tiêu của trụ/quái), `UnitState.buffs: StatusState[]` (buff rừng: `type` = `'red' | 'blue'`, `endsAt`). `HeroState.xp`, `gold` nay được đồng bộ thật. `MatchState.units` chứa cả trụ (kind `tower`, `defId` = tier), nhà chính (kind `nexus`), quái (kind `monster`/`boss`, team `neutral`); trụ vỡ vẫn ở lại với `dead = true`, quái chết thì bị xóa. `MatchState.phase`/`winner` đổi khi nhà chính vỡ.
 
-**Sương mù, bụi cỏ, ẩn thân (M5) – lọc ở server theo client (StateView)**. Mỗi client có `client.view = new StateView()` (đặt trong `onJoin`, giữ nguyên khi kết nối lại). Mỗi tick `World.step()` chạy system 14 `vision` (tính `world.vision.visible[team]` = id thực thể địch/trung lập phe đó thấy), rồi `MatchRoom.syncViews()` (trước `broadcastPatch()`) so với tập `seen` của từng client và `view.add/remove` phần thay đổi.
+**Sương mù, bụi cỏ, ẩn thân (M5) – lọc ở server theo client (StateView)**. Mỗi client có `client.view = new StateView()` (đặt trong `onJoin`, giữ nguyên khi kết nối lại). Mỗi tick `World.step()` tính tầm nhìn ở đầu tick (`vision.update(world)`: tập cũ chuyển sang `prevVisible`; dùng cho AI + kiểm lệnh của tick) và chạy system 14 `vision` ở cuối (`update(world, false)`: tính lại tại chỗ theo vị trí cuối tick, `prevVisible` vẫn là tập cuối tick trước) → `world.vision.visible[team]` = id thực thể địch/trung lập phe đó thấy; rồi `MatchRoom.syncViews()` (trước `broadcastPatch()`) so với tập `seen` của từng client và `view.add/remove` phần thay đổi.
 
 Luật tầm nhìn (`sim/systems/vision.ts`):
 - Nguồn nhìn của một phe: tướng còn sống (`VISION_RADIUS.hero` 1200; status `nearsight` hạ xuống `power`), lính / Sứ giả / summon (`VISION_RADIUS.minion` 800), trụ + nhà chính còn sống (`VISION_RADIUS.tower` 1000), suối của phe (coi như trụ, 1000). Tường **không** chặn tầm nhìn (chỉ bán kính).
@@ -638,6 +638,13 @@ Luật tầm nhìn (`sim/systems/vision.ts`):
 **Sự kiện theo phe** (`MatchRoom.sendEvents` / `eventVisibleTo`): `onlyTo` → chỉ client đó (gold, shop, castFailed). `damage` / `heal`: chỉ phe thấy **mục tiêu** (unit đã biến mất trong tick → tập thấy của tick trước, rồi điểm `x,y`). `death`: tướng / trụ / nhà chính → mọi client (bảng tin hạ gục, không có vị trí); lính, quái, Sứ giả, summon → phe thấy nó ở tick này hoặc tick trước. `castFx`: phe thấy người tung, hoặc (người tung không ẩn thân) thấy điểm `from` (ví dụ bẫy kích hoạt trong tầm nhìn). `respawn` (ở suối), `levelUp`, `announce`, `gameOver`: mọi client. Thấy được cả hai phe → `broadcast` một lần; không thì gửi từng client đúng phe.
 
 **Kết nối lại (T6.1, GAME_DESIGN §7)**: `onDrop` (rớt mạng, không phải `leave()` chủ động) → `allowReconnection(client, RECONNECT_HOLD_MS/1000)`; trong lúc chờ tướng **do bot server tạm điều khiển** (`world.addBot`, `HeroState.connected = false`, `isBot` vẫn false; không tính là bot khi cân 3v3). `onReconnect` (cùng sessionId → đúng tướng, đúng phe, giữ vàng/đồ/cấp) → `world.releaseBot` (xóa lệnh bot đang chờ, đứng yên tới input kế tiếp), `connected = true`, view cũ được Colyseus chuyển sang client mới. Bot tạm dùng tiếp dãy `seq` input của tướng; client (`NetCore`) thấy `lastInputSeq` > seq của mình thì nhảy lên trên đó và reset dự đoán. Hết hạn hoặc `leave()` chủ động → `onLeave` → bot thay hẳn (`isBot = true`, `sessionId = `, giữ nguyên tướng, vàng, đồ; `botTarget` +1 để phòng không có bot cũng giữ bot này). Người mới vào phòng đầy vẫn lấy chỗ của bot như cũ. `MatchRoom.reconnectHoldMs` (static) chỉ để test rút ngắn; client không đổi được.
+
+**AI theo tầm nhìn (sửa lỗi nấp bụi)** – trước đây trụ, lính, quái, bot chọn mục tiêu chỉ theo tầm nên vẫn "thấy" tướng trong bụi. Nay (`world.vision.canSeeUnit(team, u)`, tập đầu tick):
+- **Lính, Sứ giả, trụ (cả trụ nhà chính), summon**: chỉ chọn / giữ mục tiêu phe mình đang thấy (sương mù, bụi, ẩn thân, `BUSH_REVEAL_RANGE`, lộ `BUSH_ATTACK_REVEAL_MS` sau khi gây sát thương). Mục tiêu ẩn đi → bỏ (lính quay lại đường); đạn đã bắn vẫn trúng. Khiêu khích (taunt) bỏ qua tầm nhìn.
+- **Quái / boss** (trung lập, không có nguồn nhìn): chỉ nổi giận khi bị đánh. Kẻ tấn công đứng trong bụi, không bị lộ (`revealedUntil`), không có quái nào của bãi trong cùng bụi hay cách ≤ `BUSH_REVEAL_RANGE`, và đòn cuối vào bãi cũ hơn `MONSTER_BUSH_FORGET_MS` (2.5s; để tướng đánh xa chậm vẫn giữ được bãi) → bị xóa khỏi aggro (hết người → bãi reset như mất mục tiêu). `VisionState.hiddenInBushFrom`.
+- **Bot tướng**: chỉ nhắm / đuổi / tung chiêu / sợ (đe dọa, an toàn để về nhà, tranh bãi) tướng phe mình thấy; `chooseTarget` bỏ mọi unit không thấy. Trí nhớ: tướng địch **đã được thấy** ở tick trước rồi biến mất cạnh / trong bụi (ô bụi ≤ ~1.5 ô quanh điểm thấy cuối, trong `BOT_BUSH_CHECK_RANGE` 700px) → `HeroBot.hunt` nhớ ô bụi đó `BOT_BUSH_MEMORY_MS` (2s); bot đủ máu (≥ `BOT_BUSH_CHECK_HP` 50%), không đang đánh bãi, điểm không trong tầm trụ nguy hiểm, không có tướng địch thấy được cần đáp trả → đi vào bụi kiểm tra (vào cùng bụi = lộ theo luật bụi). Tướng vào bụi khi **không ai thấy** thì bot không biết gì (không đọc vị trí tướng ẩn).
+- **Lệnh người chơi** (chống hack sương mù): `attack` (targetId hoặc point) và chiêu chỉ định mục tiêu (`targeting: 'unit'`) chỉ nhận unit phe mình thấy (không thấy → bỏ qua / `castFailed noTarget`); khóa đánh thường tự rơi khi mục tiêu ẩn đi (trừ khi đang bị chính nó khiêu khích). Chiêu bắn theo hướng / vùng / điểm vẫn trúng mọi thứ chạm vào.
+- Hiệu năng (`npm run sim -- --mode bots --bots 10 --seconds 600 --seed 3`): tick trung bình 0.57ms, vision (cả hai lần) trung bình ~49µs/tick.
 
 Đo (máy dev, `server/test/fogRoom.test.ts`): 6 client 3v3 + 77 unit: step 0.56 ms, `syncViews` 0.10 ms, mã hóa + gửi patch 0.62 ms (≈0.10 ms/client), cả `update()` 1.28 ms/tick. `MatchRoom.lastSyncViewsMs`, `lastUpdateMs`, `World.lastVisionMs` để theo dõi.
 
@@ -711,6 +718,9 @@ T3.1: `HeroView.heroId?`, `castingUntil?`, `castingSlot?`, `channelUntil?`; `Zon
 | Nguồn nhìn của summon, Sứ giả / suối | như lính (800) / như trụ (1000) | `vision.ts` (M5) |
 | Thấy vào bụi khi đứng ngoài | ≤ `BUSH_REVEAL_RANGE` = 100px (tâm–tâm) | `tuning.ts` (M5) |
 | Lộ diện khi đánh từ bụi | `BUSH_ATTACK_REVEAL_MS` = 1000ms sau mỗi lần gây sát thương (không tính dot) | `tuning.ts` (M5) |
+| AI (lính, trụ, summon, bot) / lệnh attack, cast chỉ định | chỉ nhắm unit phe mình thấy; mục tiêu ẩn → bỏ | `vision.ts` + các system (sửa nấp bụi) |
+| Bãi quái quên kẻ đánh rồi nấp bụi | `MONSTER_BUSH_FORGET_MS` = 2500ms kể từ đòn cuối vào bãi | `tuning.ts` |
+| Bot nhớ tướng vừa lẩn vào bụi | `BOT_BUSH_MEMORY_MS` = 2000ms, trong 700px, khi máu ≥ 50% | `tuning.ts` |
 | Trụ / nhà chính địch | luôn thấy (cả máu), kể cả đã vỡ | `MatchRoom.syncViews` (M5) |
 | Quái rừng | chỉ thấy khi trong tầm nhìn; không gửi "bãi còn sống" | `vision.ts` (M5) |
 | Tướng địch bị che | vẫn trong `state.heroes` (bảng điểm), ẩn vị trí, máu, khiên, mục tiêu, cast, về nhà | `MatchState.ts` (M5) |

@@ -69,7 +69,7 @@ function resolveObstacles(world: World): void {
 function approachTarget(world: World, hero: SimHero): void {
   if (!hero.chasing || !hero.attackTargetId || hero.windupEndsAt > 0) return;
   const target = world.getUnit(hero.attackTargetId);
-  if (!isAttackableBy(hero, target)) return;
+  if (!isAttackableBy(world, hero, target)) return;
   const gap = edgeDistance(hero, target) - hero.stats.attackRange;
   if (gap <= 0) return;
   const dx = target.x - hero.x;

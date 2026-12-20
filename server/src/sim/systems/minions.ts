@@ -17,6 +17,9 @@
  *  4. Target in range (edge to edge) → basic attack: windup MINION_WINDUP_MS then melee damage or a
  *     homing shot (fx MINION_PROJECTILE_FX); damage / event source 'minion'. Out of range → walk to it.
  *  5. No target → walk the lane waypoints (MapDef.lanes[].waypoints[team]).
+ *  Rules 1–3 only consider units the minion's team sees (World vision: fog, bush, stealth, vision.ts);
+ *  a target that hides (e.g. walks into a bush unseen) is dropped and the minion goes back to the lane.
+ *  Taunt ignores vision. Shots already in flight still land.
  *  Walking slides along walls and structures and side-steps when stuck (walk.ts). Minions push each
  *  other apart softly and are pushed (one way) out of heroes.
  * Death (step 11): MINION_GOLD to the hero that landed the last hit (summon → owner, +1 CS),
@@ -228,10 +231,15 @@ function isStructureKind(u: SimUnit): boolean {
   return u.kind === 'tower' || u.kind === 'nexus';
 }
 
-/** Can minion `m` attack `u` at all (ignoring distance)? */
-function attackable(m: SimNpc, u: SimUnit | undefined): u is SimUnit {
+/** Can minion `m` attack `u` at all (ignoring distance and vision)? */
+function attackableAny(m: SimNpc, u: SimUnit | undefined): u is SimUnit {
   if (!u || u.team === m.team || u.team === 'neutral' || u.invulnerable) return false;
   return isTargetableBy(m.team, u);
+}
+
+/** Can minion `m` attack `u` (ignoring distance)? Only units its team sees (fog / bush, vision.ts). */
+function attackable(world: World, m: SimNpc, u: SimUnit | undefined): u is SimUnit {
+  return attackableAny(m, u) && world.vision.canSeeUnit(m.team as Team, u);
 }
 
 /** Distance from the minion center to the unit's edge. */
@@ -239,12 +247,12 @@ function reach(m: SimNpc, u: SimUnit): number {
   return Math.hypot(u.x - m.x, u.y - m.y) - u.radius;
 }
 
-function pickTarget(m: SimNpc, foes: readonly SimUnit[]): SimUnit | undefined {
+function pickTarget(world: World, m: SimNpc, foes: readonly SimUnit[]): SimUnit | undefined {
   let best: SimUnit | undefined;
   let bestD = Infinity;
   let bestRank = 3;
   for (const u of foes) {
-    if (!attackable(m, u)) continue;
+    if (!attackable(world, m, u)) continue;
     const d = reach(m, u);
     if (d > MINION_AGGRO_RANGE) continue;
     // minion: minions/summons/herald → heroes → structures; herald: structures → minions → heroes
@@ -265,7 +273,7 @@ function helpTarget(world: World, m: SimNpc): SimUnit | undefined {
     const attacker = world.heroes.get(hit.attackerId);
     if (!victim || !attacker || victim.team !== m.team || victim.dead) continue;
     if (Math.hypot(victim.x - m.x, victim.y - m.y) > MINION_HELP_RADIUS) continue;
-    if (!attackable(m, attacker) || reach(m, attacker) > MINION_AGGRO_RANGE) continue;
+    if (!attackable(world, m, attacker) || reach(m, attacker) > MINION_AGGRO_RANGE) continue;
     return attacker;
   }
   return undefined;
@@ -275,13 +283,13 @@ function chooseTarget(world: World, m: SimNpc, info: MinionInfo, foes: readonly 
   const now = world.timeMs;
   // taunt overrides every rule (Thiết Ngưu 1)
   const taunter = tauntSourceOf(world, m);
-  if (taunter && attackable(m, taunter)) return taunter;
+  if (taunter && attackableAny(m, taunter)) return taunter;
   const cur = m.targetId ? world.getUnit(m.targetId) : undefined;
-  const curValid = attackable(m, cur) && reach(m, cur) <= MINION_LEASH_RANGE;
+  const curValid = attackable(world, m, cur) && reach(m, cur) <= MINION_LEASH_RANGE;
   if (m.herald) {
     // sticky on structures and units; re-picks only when the target is gone / out of reach
     if (curValid && (isStructureKind(cur) || !isHero(cur))) return cur;
-    return pickTarget(m, foes);
+    return pickTarget(world, m, foes);
   }
   const helping = curValid && isHero(cur) && now < info.helpUntil;
   if (world.heroHits.length && !helping) {
@@ -294,7 +302,7 @@ function chooseTarget(world: World, m: SimNpc, info: MinionInfo, foes: readonly 
   if (helping) return cur;
   // sticky on minions / summons; heroes and structures are re-evaluated (minions come first)
   if (curValid && !isHero(cur) && !isStructureKind(cur)) return cur;
-  return pickTarget(m, foes);
+  return pickTarget(world, m, foes);
 }
 
 function minionAttack(world: World, m: SimNpc, target: SimUnit): void {

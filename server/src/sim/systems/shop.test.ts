@@ -38,7 +38,7 @@ describe('shop – buy / sell', () => {
     const { a, buy, run, shop } = mk();
     const speed = a.stats.moveSpeed;
     buy(a, 'gio_toc_hai');
-    expect(a.items).toEqual(['gio_toc_hai', '', '']);
+    expect(a.items).toEqual(['gio_toc_hai', ...Array.from({ length: ITEM_SLOTS - 1 }, () => '')]);
     expect(a.gold).toBe(START_GOLD - ITEMS.gio_toc_hai!.cost);
     expect(shop()).toEqual([
       expect.objectContaining({ heroId: 'a', action: 'buy', ok: true, itemId: 'gio_toc_hai', slot: 0, gold: a.gold }),
@@ -76,18 +76,18 @@ describe('shop – buy / sell', () => {
     expect(a.items[0]).toBe('gio_toc_hai');
   });
 
-  it('three slots max; items without passive may be doubled, items with a passive may not', () => {
+  it('ITEM_SLOTS slots max; items without passive may be doubled, items with a passive may not', () => {
     const { a, buy, shop } = mk();
     a.gold = 20_000;
     buy(a, 'cung_bao_toc');
     buy(a, 'cung_bao_toc');
     expect(shop()[1]).toEqual(expect.objectContaining({ ok: false, reason: 'duplicate' }));
-    buy(a, 'tim_da_co');
-    buy(a, 'tim_da_co');
+    const fill = ITEM_SLOTS - 1;
+    for (let i = 0; i < fill; i++) buy(a, 'tim_da_co');
     buy(a, 'giap_da_ham');
-    expect(a.items).toEqual(['cung_bao_toc', 'tim_da_co', 'tim_da_co']);
-    expect(shop()[4]).toEqual(expect.objectContaining({ ok: false, reason: 'slots' }));
-    expect(a.gold).toBe(20_000 - ITEMS.cung_bao_toc!.cost - 2 * ITEMS.tim_da_co!.cost);
+    expect(a.items).toEqual(['cung_bao_toc', ...Array.from({ length: fill }, () => 'tim_da_co')]);
+    expect(shop()[2 + fill]).toEqual(expect.objectContaining({ ok: false, reason: 'slots' }));
+    expect(a.gold).toBe(20_000 - ITEMS.cung_bao_toc!.cost - fill * ITEMS.tim_da_co!.cost);
   });
 
   it('sells for cost × SELL_REFUND_RATIO, frees the slot, removes stats and passive hooks', () => {
@@ -140,7 +140,7 @@ describe('shop – item stats', () => {
     a.gold = 10_000;
     for (let i = 0; i < 3; i++) buy(a, 'nhan_thoi_khac'); // 3 × 15% = 45%
     run();
-    expect(a.items.every((i) => i === 'nhan_thoi_khac')).toBe(true);
+    expect(a.items.filter((i) => i === 'nhan_thoi_khac')).toHaveLength(3);
     expect(a.stats.cdr).toBe(MAX_CDR);
   });
 });

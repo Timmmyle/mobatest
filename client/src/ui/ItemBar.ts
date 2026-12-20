@@ -10,7 +10,20 @@ const GAP = 6;
 /** Half width of the 3 skill slots (58*3 + 10*2) / 2, to sit right next to the SkillBar. */
 const SKILL_HALF = 97;
 
-/** 3 item slots next to the skill slots, plus a "[P] Cửa hàng" hint that lights up when buying is possible. */
+/** Left x of the first item slot for a screen of width `w`. */
+function itemBarLeft(w: number): number {
+  return Math.round(w / 2) + SKILL_HALF + 16 + 38 + 10; // right of skill slots, past the (left side) passive mirror gap
+}
+
+/** Right edge of the item bar, so the minimap can step out of its way. */
+export function itemBarRight(w: number): number {
+  return itemBarLeft(w) + ITEM_SLOTS * (SLOT + GAP) - GAP + 4;
+}
+
+/** Height the item bar (slots + hint text) takes from the bottom of the screen. */
+export const ITEM_BAR_HEIGHT = 14 + SLOT + 26;
+
+/** ITEM_SLOTS item slots next to the skill slots, plus a "[P] Cửa hàng" hint that lights up when buying is possible. */
 export class ItemBar {
   private readonly g: Phaser.GameObjects.Graphics;
   private readonly letters: Phaser.GameObjects.Text[] = [];
@@ -60,7 +73,7 @@ export class ItemBar {
       this.tip.setVisible(false);
       return;
     }
-    const x0 = Math.round(w / 2) + SKILL_HALF + 16 + 38 + 10; // right of skill slots, past the (left side) passive mirror gap
+    const x0 = itemBarLeft(w);
     const cy = h - 14 - SLOT / 2;
     const now = this.scene.time.now;
     const inShop = inShopZone(me.x, me.y, this.map, me.team as 'blue' | 'red');

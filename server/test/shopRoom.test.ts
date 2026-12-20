@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ColyseusTestServer } from '@colyseus/testing';
-import { C2S, ITEMS, RECALL_MS, ROOM_MATCH, S2C, START_GOLD, type ShopEvent } from '@rift/shared';
+import { C2S, ITEMS, ITEM_SLOTS, RECALL_MS, ROOM_MATCH, S2C, START_GOLD, type ShopEvent } from '@rift/shared';
 import { createGameServer } from '../src/app';
 import { heroIdOf, type MatchRoom } from '../src/rooms/MatchRoom';
 
@@ -39,7 +39,7 @@ describe('MatchRoom shop / recall (M5)', () => {
     await room.waitForNextPatch();
     await p.waitForNextPatch();
     const hs = p.state.heroes.get(pid)!;
-    expect([...hs.items]).toEqual(['gio_toc_hai', '', '']);
+    expect([...hs.items]).toEqual(['gio_toc_hai', ...Array.from({ length: ITEM_SLOTS - 1 }, () => '')]);
     expect(hs.gold).toBeGreaterThanOrEqual(START_GOLD - ITEMS.gio_toc_hai!.cost);
     expect(pShop.map((e) => [e.itemId, e.ok, e.reason])).toEqual([
       ['gio_toc_hai', true, undefined],
@@ -51,7 +51,7 @@ describe('MatchRoom shop / recall (M5)', () => {
     for (let i = 0; i < 3; i++) await room.waitForNextTimestep();
     await room.waitForNextPatch();
     await p.waitForNextPatch();
-    expect([...p.state.heroes.get(pid)!.items]).toEqual(['', '', '']);
+    expect([...p.state.heroes.get(pid)!.items]).toEqual(Array.from({ length: ITEM_SLOTS }, () => ''));
 
     p.send(C2S.recall, {});
     for (let i = 0; i < 3; i++) await room.waitForNextTimestep();

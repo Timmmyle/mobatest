@@ -4,6 +4,7 @@ import type { Snapshot } from '../net';
 import { TILE_COLORS, TEAM_COLOR } from '../render/colors';
 import { uiState } from '../input/castSettings';
 import { HUD_EVENTS } from '../input/HotKeys';
+import { ITEM_BAR_HEIGHT, itemBarRight } from './ItemBar';
 import { miniSize, miniToWorld, worldToMini, type MiniGeom } from './minimapLogic';
 
 const WIDTH = 210;
@@ -81,7 +82,9 @@ export class Minimap {
 
   update(snap: Snapshot | null, screenW: number, screenH: number): void {
     this.ox = screenW - this.geom.w - MARGIN;
-    this.oy = screenH - this.geom.h - MARGIN;
+    // Narrow screens: the item bar would run under the minimap, so lift the minimap above it.
+    const lift = this.ox < itemBarRight(screenW) + MARGIN ? ITEM_BAR_HEIGHT : 0;
+    this.oy = screenH - this.geom.h - MARGIN - lift;
     this.img.setPosition(this.ox, this.oy);
     this.zone.setPosition(this.ox, this.oy);
     const g = this.g;

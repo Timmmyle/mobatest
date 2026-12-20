@@ -9,7 +9,10 @@
  *  - idle until hit; any hit on a monster adds the attacker to the camp aggro list (damage step),
  *    and the WHOLE camp fights back, each monster attacking the nearest unit of that list;
  *  - a monster farther than JUNGLE_LEASH_RANGE from its camp center, or a camp whose aggro list has
- *    no valid unit left (dead, stealthed, untargetable), resets: every monster walks home
+ *    no valid unit left (dead, stealthed, untargetable, or hidden in a bush: standing in one, not
+ *    revealed by attacking within BUSH_ATTACK_REVEAL_MS, and no camp monster in the same bush or within
+ *    BUSH_REVEAL_RANGE – monsters never see into bushes – and its last hit on the camp is older than
+ *    MONSTER_BUSH_FORGET_MS), resets: every monster walks home
  *    (MONSTER_RETURN_SPEED_MULT faster), invulnerable and ignoring everyone, and is healed to full
  *    on arrival.
  * Rewards (on death): XP + gold of the MonsterDef to the killer (summon → owner).
@@ -30,7 +33,7 @@ import {
 } from '@rift/shared';
 import { pushOutOfObstacles } from '../obstacles';
 import { dealDamage } from '../skills/effects';
-import { BASIC_PROJECTILE_RADIUS, CAMP_SPREAD, MONSTER_PROJECTILE_SPEED, MONSTER_RETURN_SPEED_MULT } from '../tuning';
+import { BASIC_PROJECTILE_RADIUS, CAMP_SPREAD, MONSTER_BUSH_FORGET_MS, MONSTER_PROJECTILE_SPEED, MONSTER_RETURN_SPEED_MULT } from '../tuning';
 import type { SimCamp, SimHero, SimNpc, SimSummon, SimUnit } from '../types';
 import { canAttack, canChase, canMove, isHero, isTargetableBy, newUnitFields, tauntSourceOf } from '../units';
 import type { World } from '../World';
@@ -136,6 +139,16 @@ export function onMonsterDamaged(world: World, m: SimNpc, sourceId: string): voi
   if (camp) camp.aggro.set(sourceId, world.timeMs);
 }
 
+/** Living, not returning monsters of a camp. */
+function campWatchers(world: World, camp: SimCamp): SimNpc[] {
+  const out: SimNpc[] = [];
+  for (const id of camp.alive) {
+    const m = world.npcs.get(id);
+    if (m && !m.dead && !m.monster?.returning) out.push(m);
+  }
+  return out;
+}
+
 function validAggro(u: SimUnit | undefined): u is SimUnit {
   return !!u && u.team !== 'neutral' && isTargetableBy('neutral', u);
 }
@@ -232,7 +245,21 @@ export function jungleAiSystem(world: World): void {
       const t = tauntSourceOf(world, m);
       if (t && validAggro(t)) camp.aggro.set(t.id, world.timeMs);
     }
-    for (const id of [...camp.aggro.keys()]) if (!validAggro(world.getUnit(id))) camp.aggro.delete(id);
+    // attackers that are gone, or hide in a bush the camp cannot see into (no monster vision through bushes)
+    if (camp.aggro.size > 0) {
+      let watchers: SimNpc[] | undefined;
+      for (const id of [...camp.aggro.keys()]) {
+        const u = world.getUnit(id);
+        if (!validAggro(u)) {
+          camp.aggro.delete(id);
+          continue;
+        }
+        watchers ??= campWatchers(world, camp);
+        if (world.timeMs - camp.aggro.get(id)! > MONSTER_BUSH_FORGET_MS && world.vision.hiddenInBushFrom(u, watchers, world.timeMs)) {
+          camp.aggro.delete(id);
+        }
+      }
+    }
     const engaged = camp.aggro.size > 0;
     let leashed = false;
     for (const id of camp.alive) {

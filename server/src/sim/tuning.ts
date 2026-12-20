@@ -167,3 +167,17 @@ export const HERALD_STRUCTURE_DAMAGE_MULT = 2;
 export const BUSH_REVEAL_RANGE = 100;
 /** TBD: a unit that dealt damage (basic / skill, not dot) is revealed in its bush for this long (ms). */
 export const BUSH_ATTACK_REVEAL_MS = 1000;
+/**
+ * TBD: a jungle camp forgets an attacker hidden in a bush (not revealed, no monster in / next to the
+ * bush) once its last hit on the camp is older than this (ms): a slow attacker still hitting from a
+ * bush keeps the camp engaged, one that stops hitting and hides makes the camp reset.
+ */
+export const MONSTER_BUSH_FORGET_MS = 2500;
+/**
+ * TBD: a bot that SAW an enemy hero vanish into a bush remembers where it was last seen for this
+ * long (ms) and may walk there to check the bush. Heroes that entered a bush unseen stay unknown.
+ */
+export const BOT_BUSH_MEMORY_MS = 2000;
+/** Bot bush check: only while HP ≥ this fraction, and when the last seen point is within this distance (px). */
+export const BOT_BUSH_CHECK_HP = 0.5;
+export const BOT_BUSH_CHECK_RANGE = 700;

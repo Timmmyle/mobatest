@@ -65,7 +65,7 @@ Chiêu lướt/nhảy đi **theo hướng con trỏ**. Chiêu bắn thẳng bay 
 - XP tích lũy để lên cấp: `[0, 280, 660, 1140, 1720, 2400, 3180, 4060, 5040, 6120]` (cấp 1→10).
 - XP nhận: lính cận 60, lính xa 30 (chia cho tướng phe mình trong bán kính 1400px; mỗi tướng thêm vào chia +25% tổng XP, ví dụ 2 tướng mỗi người nhận 62.5%); quái rừng 80–150; boss 400 cả đội; hạ tướng `150 + 40 × max(0, cấpĐịch − cấpMình)`.
 - **Vàng**: khởi đầu 500, +2/giây; lính 20 (cận) / 15 (xa) – chỉ người kết liễu; hạ tướng 300; trụ 150 cả đội.
-- **Trang bị**: 16 món, tối đa 3 ô, mua khi ở nhà (bán kính 600px quanh nhà chính). Gồm 4 món hồi máu:
+- **Trang bị**: 16 món, tối đa 5 ô, mua khi ở nhà (bán kính 600px quanh nhà chính). Gồm 4 món hồi máu:
 
 | Món | Giá | Chỉ số / nội tại |
 |---|---|---|
@@ -150,7 +150,7 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 
 ### Bụi cỏ
 
-- Ở trong bụi thì địch ngoài bụi không thấy. Đặt có chủ đích: cạnh các lối vào rừng (phía đường và phía rừng), dải ngoài mép đường (phía sau lưng đường), bốn cửa hố boss, dọc/trong sông, quanh bãi quái, mép đường giữa gần quảng trường.
+- Ở trong bụi thì địch ngoài bụi không thấy – áp cho **cả** người chơi lẫn lính, trụ, quái và bot: không tấn công và chưa bị ai thấy trước khi vào bụi thì không bị lộ, không bị nhắm. Bị lộ khi địch vào cùng bụi, đứng sát (≤ 100px), hoặc mình gây sát thương (lộ 1s). Bot vừa thấy mình lẩn vào bụi có thể nhớ chỗ ~2s và vào kiểm tra; quái rừng bị đánh từ bụi rồi mất dấu (~2.5s không bị đánh) thì bỏ cuộc về chỗ. Đặt có chủ đích: cạnh các lối vào rừng (phía đường và phía rừng), dải ngoài mép đường (phía sau lưng đường), bốn cửa hố boss, dọc/trong sông, quanh bãi quái, mép đường giữa gần quảng trường.
 - Sương mù: mỗi phe chỉ thấy vùng trong tầm nhìn của tướng (1200px), lính (800px), trụ (1000px) phe mình.
 - Thắng: phá nhà chính địch.
 

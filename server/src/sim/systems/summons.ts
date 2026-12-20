@@ -2,7 +2,8 @@
  * Summons (EffectDef 'summon', SummonDef in HeroDef.summons). Minimal AI (part of system 4):
  *  - ai 'attackNearest': attack the nearest enemy within SUMMON_LEASH of the owner (walk to it,
  *    basic attack at its attack speed: melee = damage after windup, ranged = homing projectile),
- *    else follow the owner; ai 'none': stand still.
+ *    else follow the owner; ai 'none': stand still. Only enemies the summon's team sees (World vision)
+ *    are acquired / kept; taunt ignores vision.
  *  - expire after durationMs (removed silently), die like any unit (death event, unitKind 'summon').
  */
 import { TICK_MS, moveCircle, scalarAt, type EffectDef } from '@rift/shared';
@@ -67,7 +68,7 @@ function nearestEnemy(world: World, s: SimSummon, owner: SimUnit): SimUnit | und
   let bestD = Infinity;
   for (const u of world.allUnits()) {
     // neutral monsters are only fought when the owner starts it (not by the summon on its own)
-    if (u.team === s.team || u.team === 'neutral' || !isTargetableBy(s.team, u)) continue;
+    if (u.team === s.team || u.team === 'neutral' || !isTargetableBy(s.team, u) || !world.vision.canSeeUnit(s.team, u)) continue;
     if (Math.hypot(u.x - owner.x, u.y - owner.y) > SUMMON_LEASH) continue;
     const d = Math.hypot(u.x - s.x, u.y - s.y);
     if (d < bestD) {
@@ -111,7 +112,7 @@ export function summonSystem(world: World): void {
       if (s.targetId !== taunter.id) s.windupEndsAt = 0;
       target = taunter;
       s.targetId = taunter.id;
-    } else if (!target || target.team === s.team || !isTargetableBy(s.team, target) || Math.hypot(target.x - owner.x, target.y - owner.y) > SUMMON_LEASH) {
+    } else if (!target || target.team === s.team || !isTargetableBy(s.team, target) || !world.vision.canSeeUnit(s.team, target) || Math.hypot(target.x - owner.x, target.y - owner.y) > SUMMON_LEASH) {
       target = owner.dead ? undefined : nearestEnemy(world, s, owner);
       s.targetId = target?.id ?? '';
       s.windupEndsAt = 0;

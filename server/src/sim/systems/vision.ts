@@ -1,7 +1,12 @@
 /*
- * System 14 – vision (fog of war, bushes). Pure sim data, read by the room to filter what each
- * team's clients receive (MatchRoom.syncViews + event filter). Never changes game logic:
- * towers, minions, monsters and bots still target by range only.
+ * Vision (fog of war, bushes). Computed twice per tick: at the start of World.step() (rotates
+ * prevVisible; used by the AI and command checks of that tick) and as system 14 at the end (in place,
+ * for the room: MatchRoom.syncViews + event filter).
+ * AI and commands only act on what their team sees (canSeeUnit): minions, herald, towers (incl. the
+ * nexus tower), summons and hero bots only acquire / keep visible targets; player `attack` and
+ * unit-targeted casts ignore hidden units (fog cheat guard). Taunt ignores vision; shots already in
+ * flight and ground skillshots still hit. Neutral monsters have no vision: a camp forgets an attacker
+ * hidden in a bush (hiddenInBushFrom) once its last hit is older than MONSTER_BUSH_FORGET_MS.
  *
  * Rules (GAME_DESIGN §5, decisions in ARCHITECTURE §8 / §10):
  *  - Vision sources of a team: living heroes (VISION_RADIUS.hero, `nearsight` caps it to its power),
@@ -113,8 +118,12 @@ export class VisionState {
     return this.bushIds[r * this.map.cols + c]!;
   }
 
-  /** Recomputes sources and visible sets (system 14, also called by the room on join). */
-  update(world: World): void {
+  /**
+   * Recomputes sources and visible sets (start of every tick for the AI, system 14, and the room on
+   * join). `rotate` = the current sets become `prevVisible` first; false (system 14, after the start
+   * of tick update) recomputes in place so `prevVisible` stays the sets of the previous tick's end.
+   */
+  update(world: World, rotate = true): void {
     for (const team of TEAMS) this.sources[team].clear();
     const now = world.timeMs;
     for (const team of TEAMS) {
@@ -136,11 +145,13 @@ export class VisionState {
     }
 
     for (const team of TEAMS) {
-      const prev = this.prevVisible[team];
-      prev.clear();
-      this.prevVisible[team] = this.visible[team];
-      this.visible[team] = prev;
+      if (rotate) {
+        const prev = this.prevVisible[team];
+        this.prevVisible[team] = this.visible[team];
+        this.visible[team] = prev;
+      }
       const out = this.visible[team];
+      out.clear();
       for (const h of world.heroes.values()) if (h.team !== team && this.computeUnit(team, h, now)) out.add(h.id);
       for (const s of world.summons.values()) if (s.team !== team && this.computeUnit(team, s, now)) out.add(s.id);
       for (const n of world.npcs.values()) if (n.team !== team && this.computeUnit(team, n, now)) out.add(n.id);
@@ -168,6 +179,24 @@ export class VisionState {
   canSeePoint(team: Team, x: number, y: number, extent = 0): boolean {
     const bush = this.bushAt(x, y);
     return this.seenBy(team, x, y, bush, extent, false);
+  }
+
+  /**
+   * Monsters have no team vision: `u` is hidden from `watchers` (a camp) when it stands in a bush, was
+   * not revealed by attacking (BUSH_ATTACK_REVEAL_MS) and no watcher stands in the same bush or within
+   * BUSH_REVEAL_RANGE. Stealth is checked by the caller (isTargetableBy).
+   */
+  hiddenInBushFrom(u: SimUnit, watchers: readonly SimUnit[], now: number): boolean {
+    const bush = this.bushAt(u.x, u.y);
+    if (bush < 0 || (u.revealedUntil ?? 0) > now) return false;
+    const near2 = BUSH_REVEAL_RANGE * BUSH_REVEAL_RANGE;
+    for (const w of watchers) {
+      if (w.dead) continue;
+      const dx = w.x - u.x;
+      const dy = w.y - u.y;
+      if (dx * dx + dy * dy <= near2 || this.bushAt(w.x, w.y) === bush) return false;
+    }
+    return true;
   }
 
   /** Visibility of one enemy / neutral unit for `team`, from the current sources. */
@@ -216,9 +245,9 @@ function visionRadiusOf(u: SimUnit, base: number, now: number): number {
   return r;
 }
 
-/** System 14. */
+/** System 14 (in place: the start of tick update already rotated prevVisible). */
 export function visionSystem(world: World): void {
-  world.vision.update(world);
+  world.vision.update(world, false);
 }
 
 /** Marks an attacker as revealed (bush) after it dealt damage. */
