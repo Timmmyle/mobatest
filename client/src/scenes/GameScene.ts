@@ -17,6 +17,8 @@ import { SkillInput } from '../input/SkillInput';
 import { uiState } from '../input/castSettings';
 import { IndicatorLayer } from '../render/indicator';
 import { SkillFxLayer } from '../render/skillFx';
+import { SkillCallouts } from '../render/skillCallout';
+import { statusTracker } from '../render/statusTracker';
 import { lastHitDamage } from '../render/heroInfo';
 import { installTestHook } from '../dev/testHook';
 import { audio } from '../audio';
@@ -43,6 +45,7 @@ export class GameScene extends Phaser.Scene {
   private skillInput!: SkillInput;
   private indicator!: IndicatorLayer;
   private skillFx!: SkillFxLayer;
+  private callouts!: SkillCallouts;
   private gameAudio!: GameAudio;
   private fog!: FogLayer;
   private hotKeys!: HotKeys;
@@ -102,7 +105,9 @@ export class GameScene extends Phaser.Scene {
     };
     this.game.events.on(HUD_EVENTS.minimapGoto, onMinimapGoto);
     this.indicator = new IndicatorLayer(this);
+    statusTracker.attach(this.net);
     this.skillFx = new SkillFxLayer(this, this.net);
+    this.callouts = new SkillCallouts(this, this.net);
     installTestHook(this.net, this.cameras.main);
     this.gameAudio = new GameAudio(this.net);
     audio.playMusic('battle');
@@ -121,6 +126,8 @@ export class GameScene extends Phaser.Scene {
     this.scene.launch('Hud');
     this.events.once('shutdown', () => {
       this.skillFx.destroy();
+      this.callouts.destroy();
+      statusTracker.detach();
       this.gameAudio.destroy();
       this.hotKeys.destroy();
       this.fog.destroy();
@@ -162,6 +169,7 @@ export class GameScene extends Phaser.Scene {
     this.worldFx.update(snap);
     this.fog.update(snap, myTeam === 'blue' || myTeam === 'red' ? myTeam : null);
     this.skillFx.sync(snap);
+    this.callouts.sync(snap);
     {
       const c = this.cameras.main;
       this.gameAudio.sync(snap, c.scrollX + c.width / 2, c.scrollY + c.height / 2);

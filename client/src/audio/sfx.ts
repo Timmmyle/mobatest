@@ -98,6 +98,88 @@ export const SFX = {
     s.tone({ type: 'triangle', f0: 2217 * p, t, dur: 0.2, vol: 0.05 * g });
     return 520;
   },
+  castChain: (s, t, g, p) => {
+    for (let i = 0; i < 4; i++) s.tone({ type: 'square', f0: (900 + i * 130) * p, f1: 500, t: t + i * 0.03, dur: 0.03, vol: 0.08 * g });
+    s.noise({ filter: 'bandpass', f0: 1800, f1: 600, q: 1.2, t, dur: 0.2, vol: 0.2 * g });
+    s.tone({ type: 'sawtooth', f0: 180 * p, f1: 360 * p, t: t + 0.08, dur: 0.14, vol: 0.1 * g });
+    return 260;
+  },
+  castShield: (s, t, g, p) => {
+    s.tone({ type: 'sine', f0: 300 * p, f1: 900 * p, t, dur: 0.25, vol: 0.14 * g });
+    s.tone({ type: 'square', f0: 120 * p, t, dur: 0.3, vol: 0.05 * g });
+    s.noise({ filter: 'highpass', f0: 3000, f1: 6000, t, dur: 0.15, vol: 0.1 * g });
+    return 320;
+  },
+  castLaser: (s, t, g, p) => {
+    s.tone({ type: 'sawtooth', f0: 2400 * p, f1: 300, t, dur: 0.16, vol: 0.12 * g });
+    s.tone({ type: 'square', f0: 1200 * p, f1: 150, t, dur: 0.12, vol: 0.06 * g });
+    s.noise({ filter: 'highpass', f0: 4000, f1: 1500, t, dur: 0.1, vol: 0.12 * g });
+    return 190;
+  },
+  castZap: (s, t, g, p) => {
+    for (let i = 0; i < 5; i++) s.tone({ type: 'sawtooth', f0: (500 + ((i * 337) % 700)) * p, f1: 200, t: t + i * 0.035, dur: 0.04, vol: 0.09 * g });
+    s.noise({ filter: 'bandpass', f0: 2600, f1: 900, q: 0.8, t, dur: 0.22, vol: 0.18 * g });
+    return 260;
+  },
+  castDrain: (s, t, g, p) => {
+    s.tone({ type: 'sine', f0: 700 * p, f1: 180 * p, t, dur: 0.4, vol: 0.14 * g });
+    s.tone({ type: 'triangle', f0: 350 * p, f1: 560 * p, t: t + 0.15, dur: 0.25, vol: 0.12 * g });
+    s.noise({ filter: 'lowpass', f0: 900, f1: 200, t, dur: 0.35, vol: 0.12 * g });
+    return 420;
+  },
+  castBone: (s, t, g, p) => {
+    for (let i = 0; i < 6; i++) s.noise({ filter: 'bandpass', f0: (1800 + i * 300) * p, f1: 700, q: 2, t: t + i * 0.04, dur: 0.04, vol: 0.2 * g });
+    s.tone({ type: 'square', f0: 95 * p, f1: 50, t, dur: 0.25, vol: 0.14 * g });
+    return 320;
+  },
+  castCurse: (s, t, g, p) => {
+    s.tone({ type: 'sawtooth', f0: 110 * p, f1: 82 * p, t, dur: 0.7, vol: 0.14 * g });
+    s.tone({ type: 'sawtooth', f0: 116 * p, f1: 87 * p, t, dur: 0.7, vol: 0.12 * g });
+    s.noise({ filter: 'bandpass', f0: 500, f1: 250, q: 0.7, t, dur: 0.6, vol: 0.14 * g });
+    return 720;
+  },
+  castHoly: (s, t, g, p) => {
+    arp(s, t, [784, 988, 1175, 1568], 0.06, 'triangle', 0.12 * g, p);
+    s.tone({ type: 'sine', f0: 392 * p, t, dur: 0.5, vol: 0.1 * g });
+    return 450;
+  },
+  castCharge: (s, t, g, p) => {
+    s.tone({ type: 'sawtooth', f0: 110 * p, f1: 880 * p, t, dur: 1.45, vol: 0.1 * g });
+    s.tone({ type: 'sine', f0: 220 * p, f1: 1760 * p, t, dur: 1.45, vol: 0.08 * g });
+    s.noise({ filter: 'highpass', f0: 1000, f1: 7000, t, dur: 1.4, vol: 0.07 * g });
+    return 1500;
+  },
+  castJudgment: (s, t, g, p) => {
+    s.noise({ filter: 'lowpass', f0: 4000, f1: 200, t, dur: 0.8, vol: 0.4 * g });
+    s.tone({ type: 'sawtooth', f0: 1800 * p, f1: 120, t, dur: 0.7, vol: 0.2 * g });
+    arp(s, t, [1047, 1319, 1568, 2093], 0.05, 'square', 0.08 * g, p);
+    return 900;
+  },
+  castUndying: (s, t, g, p) => {
+    s.tone({ type: 'sine', f0: 70 * p, f1: 55, t, dur: 0.18, vol: 0.28 * g });
+    s.tone({ type: 'sine', f0: 70 * p, f1: 55, t: t + 0.25, dur: 0.18, vol: 0.28 * g });
+    s.tone({ type: 'sawtooth', f0: 90 * p, f1: 220 * p, t: t + 0.35, dur: 0.5, vol: 0.14 * g });
+    s.noise({ filter: 'lowpass', f0: 700, f1: 200, t: t + 0.3, dur: 0.5, vol: 0.18 * g });
+    return 900;
+  },
+  castSnap: (s, t, g, p) => {
+    s.tone({ type: 'square', f0: 1500 * p, f1: 300, t, dur: 0.05, vol: 0.14 * g });
+    s.noise({ filter: 'bandpass', f0: 2500, f1: 900, q: 1, t, dur: 0.18, vol: 0.2 * g });
+    s.tone({ type: 'sawtooth', f0: 400 * p, f1: 120, t: t + 0.04, dur: 0.12, vol: 0.1 * g });
+    return 220;
+  },
+  castTrap: (s, t, g, p) => {
+    s.tone({ type: 'square', f0: 1100 * p, t, dur: 0.03, vol: 0.09 * g });
+    s.tone({ type: 'square', f0: 1500 * p, t: t + 0.07, dur: 0.03, vol: 0.09 * g });
+    s.tone({ type: 'triangle', f0: 600 * p, f1: 300, t: t + 0.12, dur: 0.1, vol: 0.08 * g });
+    return 240;
+  },
+  castMech: (s, t, g, p) => {
+    s.tone({ type: 'sawtooth', f0: 80 * p, f1: 420 * p, t, dur: 0.3, vol: 0.16 * g });
+    s.noise({ filter: 'bandpass', f0: 800, f1: 3000, q: 0.8, t, dur: 0.3, vol: 0.22 * g });
+    s.tone({ type: 'square', f0: 60 * p, f1: 40, t: t + 0.25, dur: 0.2, vol: 0.14 * g });
+    return 480;
+  },
   castFail: (s, t, g) => {
     s.tone({ f0: 160, f1: 110, t, dur: 0.1, vol: 0.12 * g });
     return 120;
@@ -207,5 +289,5 @@ export type SfxName = keyof typeof SFX;
 
 /** Limiter priority: key moments may exceed the voice cap (2), frequent noises are droppable (0). */
 export const SFX_PRIORITY: Partial<Record<SfxName, number>> = {
-  kill: 2, death: 2, levelUp: 2, victory: 2, defeat: 2, towerDie: 2, alert: 2, uiClick: 2, uiBack: 2, buy: 2, sell: 2, recallDone: 1, hurt: 1, skillLearn: 1,
+  kill: 2, death: 2, levelUp: 2, victory: 2, defeat: 2, towerDie: 2, alert: 2, uiClick: 2, uiBack: 2, buy: 2, sell: 2, recallDone: 1, hurt: 1, skillLearn: 1, castJudgment: 1, castUndying: 1,
 };

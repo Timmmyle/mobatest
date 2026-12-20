@@ -19,15 +19,15 @@ describe('roster', () => {
     }
   });
 
-  it('locks heroes without a HeroDef', () => {
+  it('locks ids without a HeroDef', () => {
     expect(isPlayable('aldric', HEROES)).toBe(true);
-    expect(isPlayable('kharzul', HEROES)).toBe(false);
+    expect(isPlayable('unknown_hero', HEROES)).toBe(false);
     expect(isPlayable('toString', HEROES)).toBe(false);
   });
 
   it('resolveSelection falls back to the first playable hero (roster order: tanks first)', () => {
     expect(resolveSelection('elara', HEROES)).toBe('elara');
-    expect(resolveSelection('kharzul', HEROES)).toBe('gorrum');
+    expect(resolveSelection('unknown_hero', HEROES)).toBe('gorrum');
     expect(resolveSelection(null, HEROES)).toBe('gorrum');
     expect(resolveSelection('x', {})).toBe('');
   });

@@ -5,13 +5,15 @@ import { teamColor, NEUTRAL_COLOR, css, shade } from './colors';
 import { defOf, heroColor } from './heroInfo';
 import { monsterLook } from './monsterInfo';
 import { structureBox } from './structureRenderer';
-import { PAD, bodyTexture, minionTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
+import { PAD, bodyTexture, minionTexture, skeletonTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
 import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
 import type { MapView } from './mapRenderer';
 import { diffVisible } from './fxLogic';
 import { smokePuff } from './smoke';
 import { recallCompleted, recallProgress } from './recallLogic';
 import { RecallFx } from './recallFx';
+import { StatusFx, drawStatusIcon } from './statusFx';
+import type { StatusLook } from './skillLogic';
 
 const LUNGE_MS = 220;
 const FLASH_MS = 160;
@@ -68,44 +70,6 @@ export function bodyBox(e: EntityView): BodyBox {
   return { x0: e.x - r * 0.95, x1: e.x + r * 0.95, y0: e.y - h, y1: e.y + r * 0.35, height: h };
 }
 
-/** Tiny placeholder icons (about 14px) centered on (cx, cy). */
-function drawStatusIcon(g: Phaser.GameObjects.Graphics, type: string, cx: number, cy: number, now: number): void {
-  g.fillStyle(0x000000, 0.55).fillCircle(cx, cy, 9);
-  switch (type) {
-    case 'stun': {
-      // Three stars orbiting.
-      for (let i = 0; i < 3; i++) {
-        const a = now / 220 + (i * Math.PI * 2) / 3;
-        g.fillStyle(0xfde047, 1).fillCircle(cx + Math.cos(a) * 6, cy + Math.sin(a) * 2.5, 2.2);
-      }
-      break;
-    }
-    case 'root':
-      g.lineStyle(2, 0xa16207, 1);
-      g.strokeEllipse(cx - 3.5, cy, 8, 5);
-      g.strokeEllipse(cx + 3.5, cy, 8, 5);
-      break;
-    case 'slow':
-      g.fillStyle(0x92400e, 1).fillCircle(cx - 1, cy - 1, 4.5);
-      g.lineStyle(2, 0x86efac, 1).lineBetween(cx - 6, cy + 4, cx + 6, cy + 4);
-      g.fillStyle(0x86efac, 1).fillCircle(cx + 6, cy + 2, 2);
-      break;
-    case 'silence':
-      g.lineStyle(2, 0xef4444, 1).strokeCircle(cx, cy, 6);
-      g.lineBetween(cx - 4, cy + 4, cx + 4, cy - 4);
-      break;
-    case 'nearsight':
-      // Dimmed eye: blinded vision.
-      g.lineStyle(2, 0xa78bfa, 1).strokeEllipse(cx, cy, 12, 7);
-      g.fillStyle(0xa78bfa, 1).fillCircle(cx, cy, 2.2);
-      g.lineStyle(2, 0x0b0f1a, 1).lineBetween(cx - 6, cy + 4, cx + 6, cy - 4);
-      break;
-    case 'taunt':
-      g.fillStyle(0xef4444, 1).fillRect(cx - 1.5, cy - 6, 3, 8).fillRect(cx - 1.5, cy + 4, 3, 3);
-      break;
-  }
-}
-
 function paintBody(g: Phaser.GameObjects.Graphics, w: number, h: number, fill: number, alpha: number, outline: boolean): void {
   const rad = Math.min(w / 2, h / 3);
   g.fillStyle(fill, alpha);
@@ -137,6 +101,8 @@ class EntitySprite {
   /** Hero is channelling a recall (for the burst when it completes). */
   recalling = false;
   private statusG: Phaser.GameObjects.Graphics | null = null;
+  private readonly fx: StatusFx;
+  private legend: readonly StatusLook[] = [];
   private statusDrawn = false;
   private readonly castBg: Phaser.GameObjects.Image | null = null;
   private readonly castFill: Phaser.GameObjects.Image | null = null;
@@ -175,6 +141,7 @@ class EntitySprite {
     this.barColor = team;
     this.x = e.x;
     this.y = e.y;
+    this.fx = new StatusFx(scene);
 
     // Ground layer: shadow + team ring (flat ellipse, 0.5 aspect) and the lock mark.
     this.ring = scene.add.image(e.x, e.y, ringTexture(scene, r, team).key).setDepth(DEPTH_GROUND + 0.2);
@@ -191,7 +158,9 @@ class EntitySprite {
     const anchorY = (t: { h: number }) => (t.h - PAD) / t.h;
     const bt = minion
       ? minionTexture(scene, w, h, fill, team, e.defId === 'ranged' ? 'ranged' : 'melee')
-      : bodyTexture(scene, w, h, fill, stripe, ch, 'normal', emblemId);
+      : e.kind === 'summon' && e.defId.includes('skeleton')
+        ? skeletonTexture(scene, w, h, team)
+        : bodyTexture(scene, w, h, fill, stripe, ch, 'normal', emblemId);
     this.bodyKey = bt.key;
     this.bodyOrigY = anchorY(bt);
     const bodyI = scene.add.image(0, 0, bt.key).setOrigin(0.5, anchorY(bt));
@@ -284,6 +253,9 @@ class EntitySprite {
     this.lastX = e.x;
     this.lastY = e.y;
     const bob = this.phase > 0 ? Math.abs(Math.sin(this.phase)) * 3 : 0;
+    const sf = this.fx.update({ e, x, y, timeMs, now, r: this.r, w: this.w, h: this.h, dead, moving: this.phase > 0 });
+    this.legend = sf.looks;
+    const lift = Math.round(sf.lift);
 
     // Attack lunge toward facing.
     let ox = 0;
@@ -298,9 +270,9 @@ class EntitySprite {
 
     this.ring.setPosition(x, y);
     this.lockMark.setPosition(x, y);
-    this.body.setPosition(Math.round(x + ox), Math.round(y + oy - bob));
+    this.body.setPosition(Math.round(x + ox), Math.round(y + oy - bob - lift));
     this.body.setDepth(tallDepth(y));
-    this.overlay.setPosition(x, y);
+    this.overlay.setPosition(x, y - lift);
     const stealthed = !dead && e.statuses.some((st) => st.type === 'stealth' && st.endsAt > timeMs);
     const hideAll = stealthed && e.id !== ctx.localId && e.team !== ctx.myTeam;
     const stealthA = stealthed ? STEALTH_ALPHA : 1;
@@ -314,8 +286,8 @@ class EntitySprite {
     this.body.setRotation(this.fall);
 
     const inBush = !dead && view.inBush(e.x, e.y);
-    this.body.setAlpha((dead ? 0.35 : inBush ? 0.5 : 1) * stealthA);
-    this.ring.setAlpha((dead ? 0 : inBush ? 0.5 : 1) * stealthA);
+    this.body.setAlpha((dead ? 0.35 : inBush ? 0.5 : 1) * stealthA * (sf.ghost ? 0.55 : 1));
+    this.ring.setAlpha((dead ? 0 : inBush ? 0.5 : 1) * stealthA * (0.4 + 0.6 * sf.shadow)).setScale(sf.shadow);
 
     // Face dots shift toward facing and hide when looking away (north).
     this.face.setX(Math.round(Math.cos(e.facing) * this.r * 0.4));
@@ -405,14 +377,7 @@ class EntitySprite {
   private updateStatuses(e: EntityView, timeMs: number, now: number, dead: boolean): void {
     const g = this.statusG;
     if (!g) return;
-    const active: string[] = [];
-    if (!dead) {
-      for (const st of e.statuses) {
-        if (st.endsAt <= timeMs) continue;
-        const t = st.type === 'airborne' ? 'stun' : st.type;
-        if ((t === 'stun' || t === 'root' || t === 'slow' || t === 'silence' || t === 'taunt' || t === 'nearsight') && !active.includes(t)) active.push(t);
-      }
-    }
+    const active = dead ? [] : this.legend;
     const shielded = !dead && e.shield > 0;
     const stone = false; // Gorrum's Hóa đá is now an enemy-slow ring (skillFx), not a self status
     const stealthGlow = !dead && e.statuses.some((st) => st.type === 'stealth' && st.endsAt > timeMs);
@@ -437,8 +402,13 @@ class EntitySprite {
     g.clear();
     if (shielded) {
       const rad = Math.min(this.w / 2, this.h / 3);
-      g.lineStyle(3, 0x60a5fa, 0.9);
+      const sp = 0.75 + Math.sin(now / 160) * 0.2;
+      g.fillStyle(0x60a5fa, 0.12 * sp).fillRoundedRect(-this.w / 2 - 3, -this.h - 3, this.w + 6, this.h + 6, rad + 2);
+      g.lineStyle(3, 0x60a5fa, sp);
       g.strokeRoundedRect(-this.w / 2 - 3, -this.h - 3, this.w + 6, this.h + 6, rad + 2);
+      g.lineStyle(1, 0xffffff, 0.7 * sp).strokeRoundedRect(-this.w / 2 - 6, -this.h - 6, this.w + 12, this.h + 12, rad + 4);
+      const gl = ((now / 700) % 1) * (this.w + 6);
+      g.fillStyle(0xffffff, 0.8).fillRect(-this.w / 2 - 3 + gl, -this.h - 4, 4, 3);
     }
     if (stone) {
       // Rock shell: chunky grey plates around the body.
@@ -483,6 +453,7 @@ class EntitySprite {
   }
 
   destroy(): void {
+    this.fx.destroy();
     this.ring.destroy();
     this.lockMark.destroy();
     this.body.destroy();

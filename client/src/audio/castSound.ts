@@ -1,9 +1,28 @@
 import type { CastFxEvent } from '@rift/shared';
 import type { SfxName } from './sfx';
 
+/** Skills whose action has no fx id of its own (plain dashes) but deserve a distinct sound. */
+const SKILL_SOUND: Readonly<Record<string, SfxName>> = {
+  atlas7_3: 'castMech',
+};
+
 /** Which skill sound a castFx event gets (data-driven by fx / kind, never by hero id). */
-export function castSoundFor(ev: Pick<CastFxEvent, 'fx' | 'kind'>): SfxName {
+export function castSoundFor(ev: Pick<CastFxEvent, 'fx' | 'kind'> & { skillId?: string }): SfxName {
   const fx = ev.fx ?? '';
+  if (ev.kind === 'zoneTrigger') return 'castSnap';
+  if (ev.skillId && SKILL_SOUND[ev.skillId] && !fx) return SKILL_SOUND[ev.skillId]!;
+  if (/judgment/i.test(fx)) return 'castJudgment';
+  if (/lightbeam|holy/i.test(fx)) return 'castHoly';
+  if (/laser/i.test(fx)) return 'castLaser';
+  if (/trap|snare/i.test(fx)) return 'castTrap';
+  if (/overload/i.test(fx)) return 'castZap';
+  if (/drain/i.test(fx)) return 'castDrain';
+  if (/bone/i.test(fx)) return 'castBone';
+  if (/curse/i.test(fx)) return 'castCurse';
+  if (/undying/i.test(fx)) return 'castUndying';
+  if (/hook|chain|grapple/i.test(fx)) return 'castChain';
+  if (/energyshield|shield/i.test(fx)) return 'castShield';
+  if (/blood/i.test(fx)) return 'castSlash';
   if (/quake/i.test(fx)) return 'castQuake';
   if (/machinegun/i.test(fx)) return 'castGun';
   if (/grenade/i.test(fx)) return ev.kind === 'circle' ? 'castBoom' : 'castDash';

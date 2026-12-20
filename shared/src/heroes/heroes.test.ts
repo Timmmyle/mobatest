@@ -22,7 +22,7 @@ const arrays = (skill: unknown): number[][] => {
 
 describe('hero data', () => {
   it('registers all heroes and getHero works', () => {
-    expect(Object.keys(HEROES).sort()).toEqual(['aldric', 'elara', 'gorrum', 'kage', 'nguyetco', 'pyra', 'ragna', 'rex', 'thietnguu', 'vesk']);
+    expect(Object.keys(HEROES).sort()).toEqual(['aldric', 'atlas7', 'elara', 'gorrum', 'ion', 'kage', 'kharzul', 'lumen', 'morghul', 'nguyetco', 'pyra', 'ragna', 'rex', 'thietnguu', 'vesk']);
     expect(getHero('pyra')?.id).toBe('pyra');
     expect(getHero('nope')).toBeUndefined();
   });

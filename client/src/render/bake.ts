@@ -142,9 +142,136 @@ function drawEmblem(ctx: CanvasRenderingContext2D, id: string, x: number, y: num
       for (let i = 0; i < 5; i++) px('#fbbf24', 2 + i * ((w - 6) / 5), h * 0.66 - 2, 2, 3);
       break;
     }
+    case 'atlas7': {
+      // Guardian robot: heavy shoulder plates, wide visor slit with a cyan glow, chest core and rivets.
+      px('#334155', 0, h * 0.18, 5, h * 0.2);
+      px('#334155', w - 5, h * 0.18, 5, h * 0.2);
+      px('#94a3b8', 1, h * 0.2, 3, 2);
+      px('#94a3b8', w - 4, h * 0.2, 3, 2);
+      px('#0f172a', 3, 5, w - 6, 7);
+      px('#22d3ee', 5, 7, w - 10, 3);
+      px('#ecfeff', cx - 2, 7, 4, 2);
+      px('#0f172a', cx - 6, h * 0.5, 12, 10);
+      px('#22d3ee', cx - 3, h * 0.5 + 3, 6, 4);
+      px('#cbd5e1', 2, h * 0.5 + 4, 2, 2);
+      px('#cbd5e1', w - 4, h * 0.5 + 4, 2, 2);
+      break;
+    }
+    case 'kharzul': {
+      // Demon blade: two curved horns, glowing slit eyes, a diagonal blood scar across the chest.
+      ctx.fillStyle = '#1c0a10';
+      ctx.beginPath();
+      ctx.moveTo(x + 2, y + 6);
+      ctx.lineTo(x - 2, y - 7);
+      ctx.lineTo(x + 8, y + 2);
+      ctx.closePath();
+      ctx.moveTo(x + w - 2, y + 6);
+      ctx.lineTo(x + w + 2, y - 7);
+      ctx.lineTo(x + w - 8, y + 2);
+      ctx.closePath();
+      ctx.fill();
+      px('#fca5a5', cx - 9, 9, 6, 2);
+      px('#fca5a5', cx + 3, 9, 6, 2);
+      for (let i = 0; i < 6; i++) px('#450a0a', 4 + i * ((w - 12) / 6), h * 0.4 + i * 3, 3, 3);
+      for (let i = 0; i < 6; i++) px('#fb7185', 5 + i * ((w - 12) / 6), h * 0.4 + i * 3, 1, 1);
+      break;
+    }
+    case 'ion': {
+      // Assassin android: sleek dark helmet, one neon blade-shaped eye, glowing circuit lines.
+      px('#042f2e', 0, 0, w, 9);
+      px('#5eead4', 3, 5, w - 6, 2);
+      px('#f0fdfa', w - 10, 5, 4, 2);
+      px('#5eead4', cx - 1, 9, 2, h * 0.5);
+      px('#5eead4', cx - 1, h * 0.45, 8, 2);
+      px('#5eead4', cx + 7, h * 0.45, 2, 8);
+      px('#5eead4', 4, h * 0.55, 6, 2);
+      px('#5eead4', 4, h * 0.55, 2, 8);
+      break;
+    }
+    case 'morghul': {
+      // Necromancer: dark hood around a pale skull, green soul-flame eye sockets.
+      ctx.fillStyle = '#1a2e05';
+      ctx.beginPath();
+      ctx.moveTo(x + cx, y - 2);
+      ctx.lineTo(x + w + 1, y + h * 0.42);
+      ctx.lineTo(x - 1, y + h * 0.42);
+      ctx.closePath();
+      ctx.fill();
+      px('#e7e5e4', cx - 7, 5, 14, 11);
+      px('#a8a29e', cx - 5, 16, 10, 3);
+      px('#1a2e05', cx - 5, 8, 3, 4);
+      px('#1a2e05', cx + 2, 8, 3, 4);
+      px('#bef264', cx - 4, 9, 1, 2);
+      px('#bef264', cx + 3, 9, 1, 2);
+      px('#1a2e05', cx - 1, 13, 2, 2);
+      px('#d9f99d', 3, h * 0.62, 2, 2);
+      px('#d9f99d', w - 5, h * 0.58, 2, 2);
+      break;
+    }
+    case 'lumen': {
+      // Holy gunner: golden halo above the head, white-gold cross on the chest, light trim.
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(x + cx, y + 3, 9, 3, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      px('#ffffff', cx - 1, 1, 2, 1);
+      px('#b45309', cx - 2, h * 0.38, 4, 14);
+      px('#b45309', cx - 7, h * 0.38 + 4, 14, 4);
+      px('#ffffff', cx - 1, h * 0.38 + 1, 2, 10);
+      px('#ffffff', cx - 6, h * 0.38 + 5, 12, 2);
+      px('#fbbf24', 0, h * 0.2, 3, 3);
+      px('#fbbf24', w - 3, h * 0.2, 3, 3);
+      break;
+    }
     default:
       break;
   }
+}
+
+/** Mor'Ghul's skeleton servant: bone-white body, ribs, skull face and a green soul spark. Feet at bottom-center. */
+export function skeletonTexture(scene: Phaser.Scene, w: number, h: number, team: number): BodyTex {
+  const key = `skeleton-${Math.round(w)}-${Math.round(h)}-${team}`;
+  const W = w + PAD * 2;
+  const H = h + PAD * 2;
+  const ctx = canvasTex(scene, key, W, H);
+  if (ctx) {
+    const x = PAD;
+    const y = PAD;
+    const rad = Math.min(w / 2, h / 3);
+    ctx.fillStyle = '#d6d3d1';
+    rr(ctx, x, y, w, h, rad);
+    ctx.fill();
+    ctx.save();
+    rr(ctx, x, y, w, h, rad);
+    ctx.clip();
+    ctx.fillStyle = 'rgba(0,0,0,0.2)';
+    ctx.fillRect(x, y + h * 0.7, w, h * 0.3);
+    // Ribs.
+    ctx.fillStyle = '#44403c';
+    for (let i = 0; i < 3; i++) ctx.fillRect(x + 3, y + h * 0.45 + i * 4, w - 6, 2);
+    ctx.fillRect(x + w / 2 - 1, y + h * 0.4, 2, h * 0.35);
+    // Skull sockets and teeth.
+    ctx.fillRect(x + w * 0.22, y + h * 0.16, w * 0.2, h * 0.17);
+    ctx.fillRect(x + w * 0.58, y + h * 0.16, w * 0.2, h * 0.17);
+    ctx.fillStyle = '#84cc16';
+    ctx.fillRect(x + w * 0.28, y + h * 0.22, 2, 2);
+    ctx.fillRect(x + w * 0.64, y + h * 0.22, 2, 2);
+    ctx.fillStyle = css(team);
+    ctx.fillRect(x, y + h * 0.78, w, 3);
+    ctx.restore();
+    ctx.strokeStyle = 'rgba(20,30,10,0.9)';
+    ctx.lineWidth = 2;
+    rr(ctx, x + 1, y + 1, w - 2, h - 2, rad);
+    ctx.stroke();
+    // Rusty sword.
+    ctx.fillStyle = '#a8a29e';
+    ctx.fillRect(x + w - 1, y - 2, 2, h * 0.6);
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(x + w - 3, y + h * 0.58, 6, 2);
+    refresh(scene, key);
+  }
+  return { key, w: W, h: H };
 }
 
 export interface BodyTex { key: string; w: number; h: number }

@@ -27,6 +27,11 @@ const HERO_COLOR: Record<string, number> = {
   ragna: 0x3d9a55, // hunter green (wild)
   vesk: 0x5b2a86, // deep abyss violet
   nguyetco: 0xe8a9a0, // pale rose-ice (east)
+  atlas7: 0x64748b, // steel grey-blue plating (machine)
+  kharzul: 0x9f1239, // blood crimson (abyss)
+  ion: 0x0d9488, // dark neon teal android (machine)
+  morghul: 0x4d7c0f, // necrotic green (abyss)
+  lumen: 0xfff1a8, // pale holy gold (light)
   // rex keeps the machine cyan
 };
 

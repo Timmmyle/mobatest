@@ -1,6 +1,8 @@
 import type { AnnounceEvent, CastFxEvent, DamageEvent, DeathEvent, GameOverEvent, ShopEvent } from '@rift/shared';
 import type { GameNet, Snapshot } from '../net';
 import { defOf } from '../render/heroInfo';
+import { heroIdOf } from '../render/frameState';
+import { channelPreview, newCasts, Recent, skillOfHero, skillRefById, walkTree } from '../render/skillLogic';
 import { audio, spatialGain, type SfxName } from './index';
 import { castSoundFor } from './castSound';
 import { recallCompleted, recallProgress } from '../render/recallLogic';
@@ -18,6 +20,9 @@ export class GameAudio {
   private recallPos = { x: 0, y: 0 };
   private offs: (() => void)[] = [];
   private pruneAt = 0;
+  private readonly castSeen = new Recent();
+  private readonly prevCd = new Map<string, number[]>();
+  private readonly pendingCasts: { heroId: string; slot: number; at: number }[] = [];
 
   constructor(net: GameNet) {
     this.offs.push(
@@ -46,6 +51,7 @@ export class GameAudio {
     this.listener.y = listenerY;
     for (const e of snap.heroes) this.checkAttack(e, snap, defOf(e)?.basicAttack.type === 'ranged');
     for (const e of snap.units) if (e.kind === 'minion' || e.kind === 'monster' || e.kind === 'summon') this.checkAttack(e, snap, e.defId === 'ranged');
+    this.syncCooldownCasts(snap);
     const local = snap.local;
     if (local) {
       const sum = local.skillRanks.reduce((a, b) => a + b, 0);
@@ -59,6 +65,33 @@ export class GameAudio {
       this.pruneAt = snap.timeMs + 10_000;
       const alive = new Set<string>([...snap.heroes.map((h) => h.id), ...snap.units.map((u) => u.id)]);
       for (const id of this.lastAttack.keys()) if (!alive.has(id)) this.lastAttack.delete(id);
+    }
+  }
+
+  /**
+   * Casts that send no castFx (self buffs, stealth, undying) are noticed from the cooldown that just started and get a
+   * sound after a short grace period, unless a castFx of the same cast already played one.
+   */
+  private syncCooldownCasts(snap: Snapshot): void {
+    const now = performance.now();
+    for (const h of snap.heroes) {
+      for (const slot of newCasts(this.prevCd.get(h.id), h.cooldownEnds, snap.timeMs)) this.pendingCasts.push({ heroId: h.id, slot, at: now + 170 });
+      this.prevCd.set(h.id, h.cooldownEnds.slice());
+    }
+    for (let i = this.pendingCasts.length - 1; i >= 0; i--) {
+      const p = this.pendingCasts[i]!;
+      if (p.at > now) continue;
+      this.pendingCasts.splice(i, 1);
+      if (this.castSeen.hit(`${p.heroId}:${p.slot}`, now, 2500)) continue;
+      const h = snap.heroes.find((x) => x.id === p.heroId);
+      const skill = h ? skillOfHero(heroIdOf(h), p.slot) : undefined;
+      if (!h || !skill) continue;
+      let fx = '';
+      walkTree(skill.actions, (n) => {
+        if (!fx && typeof n.fx === 'string') fx = n.fx;
+      });
+      this.castSeen.mark(`${p.heroId}:${p.slot}`, now);
+      this.at(castSoundFor({ fx, kind: 'self', skillId: skill.id }), h.x, h.y, h.id === snap.local?.id ? 1 : 0.8);
     }
   }
 
@@ -139,6 +172,16 @@ export class GameAudio {
 
   private onCast(ev: CastFxEvent): void {
     if (ev.slot === 0) return; // basic attacks are driven by the snapshot
+    const now = performance.now();
+    if (ev.kind !== 'zoneTrigger') {
+      const key = `${ev.casterId}:${ev.slot}`;
+      if (ev.kind === 'channel' && channelPreview(skillRefById(ev.skillId)?.skill).kind === 'beam') {
+        this.castSeen.mark(key, now);
+        this.at('castCharge', ev.from.x, ev.from.y, ev.casterId === this.snap?.local?.id ? 1 : 0.8);
+        return;
+      }
+      this.castSeen.mark(key, now);
+    }
     const name = castSoundFor(ev);
     // Machine-gun tracers fire many times a second: keep them quiet.
     const vol = (ev.casterId === this.snap?.local?.id ? 1 : 0.8) * (name === 'castGun' ? 0.5 : 1);
