@@ -10,6 +10,14 @@ export function shouldSkipMenu(search: string): boolean {
   return SKIP_MENU_PARAMS.some((k) => k !== 'menu' && qs.has(k));
 }
 
+/**
+ * Landing page before the game? Not for dev/test launches (they skip the menu too) nor with ?play,
+ * a direct "open the game" link (e.g. for embeds or a "Chơi lại" bookmark).
+ */
+export function shouldShowLanding(search: string): boolean {
+  return !shouldSkipMenu(search) && !new URLSearchParams(search).has('play');
+}
+
 export interface DevJoin {
   fake: boolean;
   heroId?: string;

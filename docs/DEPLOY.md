@@ -67,6 +67,14 @@ Render free hỗ trợ WebSocket sẵn, không cần cấu hình thêm (không c
 `VITE_SERVER_URL` được nhúng **lúc build**: sửa biến này thì phải **Redeploy** (Deployments → ⋯ → Redeploy) mới có hiệu lực.
 Lỡ ghi `ws://` hay `https://` cũng không sao: trang https tự nâng lên `wss://`.
 
+**Ảnh xem trước khi chia sẻ link (Open Graph).** Facebook, Zalo và Discord cần URL tuyệt đối cho ảnh `og-image.png`.
+Trên Vercel, build tự lấy tên miền production (`VERCEL_PROJECT_PRODUCTION_URL`), nên không phải làm gì thêm.
+Nếu dùng tên miền riêng, thêm biến `VITE_SITE_URL` = `https://ten-mien-cua-ban.com` (không có `/` cuối) rồi Redeploy.
+Kiểm tra bằng cách dán link vào <https://developers.facebook.com/tools/debug/> hoặc gửi link trong Discord.
+
+**Trang giới thiệu.** Mở `/` sẽ thấy trang giới thiệu có nút "Chơi ngay". Link `/?play` vào thẳng menu game
+(dùng khi nhúng game, ví dụ trên itch.io). Ảnh trên trang nằm ở `client/public/landing/gameplay.png`, ảnh chia sẻ ở `client/public/og-image.png`.
+
 ## 4. Khóa origin (khuyên làm)
 
 Render → service `rift-clash-server` → **Environment** → `ALLOWED_ORIGINS`:

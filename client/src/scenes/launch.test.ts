@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { parseDevJoin, shouldSkipMenu } from './launch';
+import { parseDevJoin, shouldShowLanding, shouldSkipMenu } from './launch';
+
+describe('shouldShowLanding', () => {
+  it('shows the landing page for a plain URL', () => {
+    expect(shouldShowLanding('')).toBe(true);
+    expect(shouldShowLanding('?utm_source=fb')).toBe(true);
+  });
+  it('goes straight to the game with ?play or dev/test params', () => {
+    for (const q of ['?play', '?play=1', '?menu=0', '?test=1', '?net=fake', '?hero=pyra']) {
+      expect(shouldShowLanding(q), q).toBe(false);
+    }
+  });
+});
 
 describe('shouldSkipMenu', () => {
   it('shows the menu for a plain URL', () => {
