@@ -30,6 +30,11 @@ describe('shouldSkipMenu', () => {
 });
 
 describe('parseDevJoin', () => {
+  it('reads ?team=blue|red and ignores other values', () => {
+    expect(parseDevJoin('?team=red', () => true).team).toBe('red');
+    expect(parseDevJoin('?team=blue', () => true).team).toBe('blue');
+    expect(parseDevJoin('?team=green', () => true).team).toBeUndefined();
+  });
   const known = (id: string): boolean => id === 'pyra';
   it('parses hero, class, fake', () => {
     expect(parseDevJoin('?hero=pyra&class=mage&net=fake', known)).toEqual({ fake: true, heroId: 'pyra', devClass: 'mage' });

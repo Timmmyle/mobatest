@@ -74,6 +74,7 @@ export class BootScene extends Phaser.Scene {
           ...(dev.heroId ? { heroId: dev.heroId } : {}),
           ...(dev.devClass ? { devClass: dev.devClass } : {}),
           ...(dev.bots ?? {}),
+          ...(dev.team ? { team: dev.team } : {}),
         } as JoinOptions);
         // Free hosts sleep when idle: wait for /health (up to ~90 s) and show a wait screen meanwhile.
         await waitForServer({

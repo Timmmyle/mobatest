@@ -1,61 +1,15 @@
 /*
  * Landing page controller. The page markup lives in index.html (readable by link previews and search engines);
- * this fills in data-driven bits (hero list), shows whether the server is awake, and hands over to the game.
+ * this fills in data-driven bits (hero list + hero cards), shows whether the server is awake, and hands over to the game.
  */
-import { HEROES, type HeroClass, type WorldId } from '@rift/shared';
+import { mountHeroExplorer } from './heroExplorer';
 import { httpBaseOf, serverUrl } from './net/connection';
 import { prewarmServer, waitForServer } from './net/wakeup';
 
-const CLASS_LABEL: Record<HeroClass, string> = {
-  tank: 'Đỡ đòn',
-  fighter: 'Đấu sĩ',
-  assassin: 'Sát thủ',
-  mage: 'Pháp sư',
-  marksman: 'Xạ thủ',
-};
-
-/** Same hues as render/colors.ts WORLD_COLOR, as CSS. */
-const WORLD_CSS: Record<WorldId, string> = {
-  light: '#f2c94c',
-  east: '#c0392b',
-  machine: '#00e5ff',
-  wild: '#27ae60',
-  abyss: '#8e44ad',
-};
-
-export interface HeroChip {
-  name: string;
-  title: string;
-  role: string;
-  color: string;
-}
-
-/** Hero list for the landing page, sorted by role then name. */
-export function heroChips(): HeroChip[] {
-  const order: HeroClass[] = ['tank', 'fighter', 'assassin', 'mage', 'marksman'];
-  return Object.values(HEROES)
-    .slice()
-    .sort((a, b) => order.indexOf(a.heroClass) - order.indexOf(b.heroClass) || a.name.localeCompare(b.name))
-    .map((h) => ({ name: h.name, title: h.title, role: CLASS_LABEL[h.heroClass], color: WORLD_CSS[h.world] }));
-}
-
 function renderHeroes(): void {
   const list = document.getElementById('lp-heroes');
-  const count = document.getElementById('lp-hero-count');
-  const chips = heroChips();
-  if (count) count.textContent = String(chips.length);
-  if (!list) return;
-  list.replaceChildren(
-    ...chips.map((c) => {
-      const li = document.createElement('li');
-      li.style.setProperty('--c', c.color);
-      li.title = c.title;
-      const role = document.createElement('small');
-      role.textContent = ` · ${c.role}`;
-      li.append(c.name, role);
-      return li;
-    }),
-  );
+  const card = document.getElementById('lp-hero-card');
+  if (list && card) mountHeroExplorer(list, card);
 }
 
 type ServerState = 'checking' | 'up' | 'waking' | 'down';

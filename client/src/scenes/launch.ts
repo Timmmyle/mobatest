@@ -23,11 +23,13 @@ export interface DevJoin {
   heroId?: string;
   devClass?: string;
   bots?: { fillBots: true } | { bots: number };
+  /** Preferred team (?team=blue|red), e.g. for tools that need two tabs on opposite teams. */
+  team?: 'blue' | 'red';
 }
 
 const CLASSES = ['tank', 'fighter', 'assassin', 'mage', 'marksman'];
 
-/** Parses ?net=fake, ?hero, ?class, ?bots[=1|fill|N] (same rules the boot scene always had). */
+/** Parses ?net=fake, ?hero, ?class, ?bots[=1|fill|N], ?team=blue|red. */
 export function parseDevJoin(search: string, isKnownHero: (id: string) => boolean): DevJoin {
   const qs = new URLSearchParams(search);
   const out: DevJoin = { fake: qs.get('net') === 'fake' };
@@ -35,6 +37,8 @@ export function parseDevJoin(search: string, isKnownHero: (id: string) => boolea
   if (cls && CLASSES.includes(cls)) out.devClass = cls;
   const hero = qs.get('hero');
   if (hero && isKnownHero(hero)) out.heroId = hero;
+  const team = qs.get('team');
+  if (team === 'blue' || team === 'red') out.team = team;
   const botsQ = qs.get('bots');
   if (botsQ !== null) {
     const n = Number(botsQ);

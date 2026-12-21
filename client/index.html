@@ -87,12 +87,56 @@
       .lp-card { padding: 18px; background: rgba(255,255,255,.04); border: 2px solid #2e2a44; border-radius: 6px; }
       .lp-card h3 { margin: 0 0 8px; font-size: 17px; color: #fff; }
       .lp-card p { margin: 0; font-size: 14px; line-height: 1.55; color: #cbd5e1; }
-      .lp-heroes { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
-      .lp-heroes li {
-        padding: 6px 10px; font-size: 13px; background: rgba(0,0,0,.35);
-        border-left: 4px solid var(--c, #9ca3af); border-radius: 2px;
+      .lp-hint { margin: -8px 0 16px; font-size: 13px; color: #94a3b8; }
+      .lp-roster { display: grid; grid-template-columns: 240px 1fr; gap: 20px; align-items: start; }
+      .lp-heroes { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+      .lp-hero-btn {
+        width: 100%; padding: 7px 10px; text-align: left; font: inherit; font-size: 14px; color: #e5e7eb; cursor: pointer;
+        background: rgba(0,0,0,.35); border: 0; border-left: 4px solid var(--c, #9ca3af); border-radius: 2px;
       }
-      .lp-heroes li small { color: #94a3b8; }
+      .lp-hero-btn small { color: #94a3b8; }
+      .lp-hero-btn:hover, .lp-hero-btn.is-active { background: rgba(255,255,255,.10); }
+      .lp-hero-btn.is-active { box-shadow: inset 0 0 0 1px var(--c); }
+      .lp-hero-btn:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
+      /* hero card */
+      .hc {
+        position: sticky; top: 16px; padding: 14px; background: rgba(0,0,0,.35);
+        border: 2px solid #2e2a44; border-top: 4px solid var(--c, #2e2a44); border-radius: 6px;
+      }
+      .hc-preview { position: relative; aspect-ratio: 16 / 9; background: #0b0a12; border-radius: 4px; overflow: hidden; }
+      .hc-strip {
+        position: absolute; inset: 0; background-repeat: no-repeat; background-size: 800% 100%;
+        image-rendering: pixelated;
+      }
+      .hc-preview-label {
+        position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; font-size: 13px; color: #fff;
+        background: rgba(0,0,0,.65); border-left: 3px solid var(--c); border-radius: 2px;
+      }
+      .hc-preview-missing { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: #6b7280; }
+      .hc-preview-missing[hidden] { display: none; }
+      .hc-head { display: flex; gap: 14px; align-items: center; margin: 14px 0 10px; }
+      .hc-portrait {
+        width: 80px; height: 80px; flex: none; image-rendering: pixelated; background: #0b0a12;
+        border: 2px solid var(--c); border-radius: 4px;
+      }
+      .hc-name { margin: 0; font-size: 22px; color: #fff; }
+      .hc-title { margin: 2px 0 4px; font-size: 14px; color: var(--c); }
+      .hc-tags { margin: 0; font-size: 12px; color: #94a3b8; }
+      .hc-passive { padding: 10px 12px; font-size: 13px; line-height: 1.5; background: rgba(255,255,255,.04); border-radius: 4px; }
+      .hc-passive b { color: #f2c94c; }
+      .hc-passive p { margin: 4px 0 0; color: #cbd5e1; }
+      .hc-passive .hc-trait { color: #94a3b8; font-size: 12px; }
+      .hc-skills { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 0; padding: 0; list-style: none; }
+      .hc-skill {
+        display: flex; gap: 10px; padding: 8px 10px; font-size: 13px; line-height: 1.45; cursor: pointer;
+        border: 1px solid transparent; border-radius: 4px;
+      }
+      .hc-skill:hover, .hc-skill.is-active { background: rgba(255,255,255,.06); border-color: #2e2a44; }
+      .hc-skill.is-active kbd { background: var(--c); color: #111; }
+      .hc-skill:focus-visible { outline: 2px solid #fff; }
+      .hc-skill b { color: #fff; }
+      .hc-skill small { display: block; color: #94a3b8; font-size: 12px; }
+      .hc-skill p { margin: 3px 0 0; color: #cbd5e1; }
       .lp-keys { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 20px; margin: 0; }
       .lp-keys div { display: flex; align-items: center; gap: 10px; font-size: 14px; color: #cbd5e1; }
       .lp-keys dt { display: flex; gap: 4px; margin: 0; white-space: nowrap; }
@@ -107,6 +151,10 @@
         .lp-hero { grid-template-columns: 1fr; }
         .lp-shot { order: -1; }
         .lp-features { grid-template-columns: 1fr; }
+        .lp-roster { grid-template-columns: 1fr; }
+        .lp-heroes { flex-direction: row; flex-wrap: wrap; }
+        .lp-hero-btn { width: auto; }
+        .hc { position: static; }
       }
       .lp-mobile-note { display: none; margin: 10px 0 0; font-size: 13px; color: #fbbf24; }
       @media (pointer: coarse) { .lp-mobile-note { display: block; } }
@@ -151,7 +199,11 @@
 
         <section class="lp-section">
           <h2>Tướng</h2>
-          <ul id="lp-heroes" class="lp-heroes"></ul>
+          <p class="lp-hint">Rê chuột (hoặc chạm) vào tên tướng để xem nội tại, các chiêu và hình ảnh khi tung chiêu.</p>
+          <div class="lp-roster">
+            <ul id="lp-heroes" class="lp-heroes"></ul>
+            <article id="lp-hero-card" class="hc" hidden aria-live="polite"></article>
+          </div>
         </section>
 
         <section class="lp-section">
