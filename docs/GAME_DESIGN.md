@@ -153,6 +153,9 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 - Ở trong bụi thì địch ngoài bụi không thấy – áp cho **cả** người chơi lẫn lính, trụ, quái và bot: không tấn công và chưa bị ai thấy trước khi vào bụi thì không bị lộ, không bị nhắm. Bị lộ khi địch vào cùng bụi, đứng sát (≤ 100px), hoặc mình gây sát thương (lộ 1s). Bot vừa thấy mình lẩn vào bụi có thể nhớ chỗ ~2s và vào kiểm tra; quái rừng bị đánh từ bụi rồi mất dấu (~2.5s không bị đánh) thì bỏ cuộc về chỗ. Đặt có chủ đích: cạnh các lối vào rừng (phía đường và phía rừng), dải ngoài mép đường (phía sau lưng đường), bốn cửa hố boss, dọc/trong sông, quanh bãi quái, mép đường giữa gần quảng trường.
 - Sương mù: mỗi phe chỉ thấy vùng trong tầm nhìn của tướng (1200px), lính (800px), trụ (1000px) phe mình.
 - Thắng: phá nhà chính địch.
+- Đánh thường trúng tướng địch làm chậm 45% trong 0,5 giây (mọi tướng như nhau; nhiều người đánh không cộng dồn, chỉ làm mới thời gian).
+- Thông báo hạ gục ở giữa phía trên màn hình cho cả hai đội, cùng cỡ: "A đã hạ B", kèm Máu đầu tiên, Double / Triple / Quadra / Penta Kill (các mạng cách nhau tối đa 10 giây).
+- Điểm xếp hạng trong trận = 2 × hạ − chết + hỗ trợ. Bảng Tab xếp theo điểm, có hạng trong cả trận; cuối trận hiện top 3 của mỗi đội.
 
 ### Chỉ số công trình / lính (gợi ý, tinh chỉnh sau)
 
@@ -160,7 +163,7 @@ Tốc đánh = số đòn/giây. Tầm và tốc chạy tính bằng px và px/g
 |---|---|---|---|---|
 | Trụ ngoài | 2200 | 150 (+25%/đòn liên tiếp vào tướng; lính chỉ nhận 60%) | 550 | Ưu tiên lính, chuyển sang tướng nếu tướng đó đánh tướng phe trụ |
 | Trụ trong | 2700 | 170 (lính chỉ nhận 60%) | 550 | Chỉ đánh được khi trụ ngoài cùng đường đã vỡ |
-| Nhà chính | 4000 | – | – | Chỉ đánh được khi trụ nhà vỡ |
+| Nhà chính | 4000 | 190 (+25%/đòn liên tiếp vào tướng; lính chỉ nhận 60%) | 550 | Bắn trả theo cùng luật với trụ. Chỉ đánh được khi trụ nhà vỡ |
 
 Công trình có 25 giáp / 25 kháng phép. Lính đường gây ×2 sát thương lên trụ và nhà chính (Sứ giả cũng ×2). Mục tiêu: một đợt lính kèm 1 tướng phá được trụ ngoài trong khoảng 2 đợt.
 | Lính cận | 450 | 12 | 110 | Tốc chạy 300 |
@@ -208,11 +211,16 @@ Chiêu đánh số **1 / 2 / 3** (3 = ult). Mỗi tướng có nội tại.
 Nguyên tắc cân bằng: mỗi hệ có 1 tướng dễ chơi, 1 tướng chuyên biệt, 1 tướng khó nhưng thưởng lớn.
 Số liệu sát thương/hồi chiêu chi tiết nằm trong `shared/src/heroes/*.ts` (agent nội dung điền).
 
+**Đồ phải ảnh hưởng rõ lên chiêu**: chiêu 1 có hệ số khoảng 75–115% AD hoặc 100–105% AP, ult đánh một lần khoảng 75–175%; chiêu sát thương theo nhịp thì cộng tổng các nhịp. Khi tăng hệ số AD thì hạ sát thương gốc tương ứng, để tướng chưa có đồ giữ nguyên sức mạnh. 12 tướng ăn AD, 3 pháp sư ăn AP.
+
 ## 7. Online
 
 - Server có thẩm quyền: Node.js + Colyseus, tick **20 Hz** (50ms).
 - Client gửi input, server tính, gửi state. Client nội suy thực thể khác (trễ 100ms), đoán trước di chuyển của chính mình và đối chiếu lại.
 - Sảnh → phòng 10 chỗ (5v5) → chọn tướng (không trùng trong đội, 30s) → trận. Bot lấp chỗ trống.
+- Không trùng tướng trong một đội: bot trùng tướng với người chơi thì đổi sang tướng khác. Người chơi trùng nhau: người vào sau được xếp sang đội kia nếu được, không thì nhận tướng khác cùng hệ; trong phòng chờ không đổi được sang đội đã có người chơi cùng tướng.
+- Bot chia đường theo người chơi: bot nhìn người chơi thật sự đang đi đường nào rồi lấp các đường còn lại trước, sau đó mới đi rừng, rồi đi kèm. Người chơi chưa chọn đường hoặc bỏ đường thì bot vẫn giữ đủ 3 đường. Đội có ít bot hơn số đường trống thì mới có thể trống.
+- Giao tranh tổng: từ 3 tướng trở lên đánh nhau ở một chỗ thì bot cùng đội còn khỏe (máu ≥ 60%), đang rảnh, cách tối đa 2600px sẽ tới hỗ trợ; không tới nếu vẫn bị áp đảo quân số hoặc chỗ đánh nằm trong tầm trụ địch. Ma Vương xuất hiện: 3–4 bot từ cấp 6 tập trung rồi cùng đánh; thấy đội kia tới thì gọi thêm người.
 - Menu có 3 cách chơi: **Chơi với bot** (phòng riêng, bot lấp đủ 5v5), **Chơi online** (phòng chung, không bot), **Chơi cùng bạn** (phòng riêng có mã).
 - **Chơi cùng bạn:** người tạo phòng là chủ phòng và nhận mã 5 ký tự (chữ in hoa và số, bỏ các ký tự dễ nhầm 0/O, 1/I/L). Bạn bè nhập mã để vào. Ở phòng chờ:
   - Chủ phòng thêm hoặc bớt bot cho từng đội.

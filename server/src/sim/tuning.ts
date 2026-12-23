@@ -154,6 +154,41 @@ export const BOT_GANK_HP = 0.45;
 export const BOT_STUCK_LONG_MS = 5000;
 export const BOT_STUCK_LONG_DIST = 96;
 
+// ── bot team planner (bots/team.ts) ──
+/** Time between two team decisions (ms). */
+export const BOT_TEAM_THINK_MS = 500;
+/** A human plays the lane it is within this distance of (px)... */
+export const BOT_HUMAN_LANE_DIST = 450;
+/** ...once it stayed there this long (ms): first lane / change of lane / jungle. */
+export const BOT_HUMAN_LANE_MS = 4000;
+export const BOT_HUMAN_SWITCH_MS = 12_000;
+export const BOT_HUMAN_JUNGLE_MS = 20_000;
+/** Heroes within this of each other are in the same fight (px); a hit counts for BOT_FIGHT_HIT_MS (ms). */
+export const BOT_FIGHT_RADIUS = 900;
+export const BOT_FIGHT_HIT_MS = 3000;
+/** Heroes (both teams) in a fight before a team sends help. */
+export const BOT_FIGHT_MIN_HEROES = 3;
+/** Helpers: at least this healthy, at most this far (px), up to this many more heroes than the enemy. */
+export const BOT_FIGHT_JOIN_HP = 0.6;
+export const BOT_FIGHT_JOIN_RANGE = 2600;
+export const BOT_FIGHT_EXTRA = 1;
+/** A jungler answers fight calls from this level on (before, it only falls behind), and never in the middle of a camp. */
+export const BOT_FIGHT_JUNGLER_LEVEL = 4;
+/** A fight call ends after this long without a hit, or at the latest after BOT_FIGHT_MAX_MS; then a pause (ms). */
+export const BOT_FIGHT_QUIET_MS = 4000;
+export const BOT_FIGHT_MAX_MS = 30_000;
+export const BOT_FIGHT_COOLDOWN_MS = 12_000;
+/** Boss call: party size, level and HP needed; expected loss at most this part of the party's HP. */
+export const BOT_BOSS_PARTY = { min: 3, max: 4 } as const;
+export const BOT_BOSS_MIN_LEVEL = 6;
+export const BOT_BOSS_MIN_HP = 0.7;
+export const BOT_BOSS_MAX_LOSS = 0.6;
+/** The party meets within this of the boss (px), for at most BOT_BOSS_GATHER_MS; the whole call lasts at most BOT_BOSS_MAX_MS. */
+export const BOT_BOSS_GATHER_RADIUS = 700;
+export const BOT_BOSS_GATHER_MS = 30_000;
+export const BOT_BOSS_MAX_MS = 90_000;
+export const BOT_BOSS_CALL_COOLDOWN_MS = 45_000;
+
 // ── Rift Herald (M5, boss reward) ──
 /** Collision radius (client draws heralds 30px). */
 export const HERALD_RADIUS = 30;
@@ -173,6 +208,11 @@ export const BUSH_ATTACK_REVEAL_MS = 1000;
  * bush keeps the camp engaged, one that stops hitting and hides makes the camp reset.
  */
 export const MONSTER_BUSH_FORGET_MS = 2500;
+/** TBD: a camp forgets an attacker farther than JUNGLE_LEASH_RANGE from its center after this long without a hit (ms). */
+export const MONSTER_FAR_FORGET_MS = 2500;
+/** A walking monster that moved less than MONSTER_STUCK_MIN_MOVE px in this long is stuck (ms). */
+export const MONSTER_STUCK_MS = 3000;
+export const MONSTER_STUCK_MIN_MOVE = 40;
 /**
  * TBD: a bot that SAW an enemy hero vanish into a bush remembers where it was last seen for this
  * long (ms) and may walk there to check the bush. Heroes that entered a bush unseen stay unknown.

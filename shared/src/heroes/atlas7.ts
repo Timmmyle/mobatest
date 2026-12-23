@@ -47,7 +47,7 @@ export const atlas7: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'grappleHook',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [50, 85, 120, 155], adRatio: 0.5 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [35, 70, 105, 135], adRatio: 0.75 } },
             { type: 'status', status: 'pull', origin: 'caster', durationMs: 0, fx: 'pull' },
           ],
         },
@@ -96,7 +96,7 @@ export const atlas7: HeroDef = {
           hitRadius: 45,
           filter: { team: 'enemy' },
           onHitAlongPath: [
-            { type: 'damage', damageType: 'physical', amount: { base: [120, 200], adRatio: 0.8 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [100, 175], adRatio: 1.15 } },
             { type: 'status', status: 'airborne', durationMs: 1000, fx: 'knockup' },
           ],
         },

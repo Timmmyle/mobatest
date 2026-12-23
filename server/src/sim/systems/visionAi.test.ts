@@ -33,6 +33,8 @@ const at = (h: SimHero, p: { x: number; y: number }) => put(h, p.x, p.y);
 
 function mk(opts: { heroDefs?: Record<string, ReturnType<typeof heroDef>> } = {}) {
   const w = new World({ map: BUSH_MAP, seed: 5, structures: true, minions: false, campDefs: {}, heroDefs: opts.heroDefs ?? {} });
+  // tiny map: the nexus would reach the test positions
+  for (const n of w.npcs.values()) if (n.kind === 'nexus') n.structure!.damage = 0;
   const events: SimEvent[] = [];
   const run = (n: number, each?: () => void) => {
     for (let i = 0; i < n; i++) {

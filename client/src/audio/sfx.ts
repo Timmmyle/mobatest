@@ -273,6 +273,11 @@ export const SFX = {
     s.tone({ type: 'sawtooth', f0: 165, f1: 247, t: t + 0.3, dur: 0.4, vol: 0.12 * g });
     return 750;
   },
+  multiKill: (s, t, g) => {
+    arp(s, t, [659, 880, 1175, 1568], 0.07, 'square', 0.13 * g, 1);
+    arp(s, t, [330, 440, 587, 784], 0.07, 'triangle', 0.2 * g, 1);
+    return 500;
+  },
   victory: (s, t, g) => {
     arp(s, t, [523, 659, 784, 1047, 784, 1047, 1319], 0.12, 'square', 0.12 * g, 1);
     arp(s, t, [262, 330, 392, 523], 0.21, 'triangle', 0.18 * g, 1);
@@ -289,5 +294,5 @@ export type SfxName = keyof typeof SFX;
 
 /** Limiter priority: key moments may exceed the voice cap (2), frequent noises are droppable (0). */
 export const SFX_PRIORITY: Partial<Record<SfxName, number>> = {
-  kill: 2, death: 2, levelUp: 2, victory: 2, defeat: 2, towerDie: 2, alert: 2, uiClick: 2, uiBack: 2, buy: 2, sell: 2, recallDone: 1, hurt: 1, skillLearn: 1, castJudgment: 1, castUndying: 1,
+  kill: 2, multiKill: 2, death: 2, levelUp: 2, victory: 2, defeat: 2, towerDie: 2, alert: 2, uiClick: 2, uiBack: 2, buy: 2, sell: 2, recallDone: 1, hurt: 1, skillLearn: 1, castJudgment: 1, castUndying: 1,
 };

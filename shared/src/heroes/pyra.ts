@@ -56,7 +56,7 @@ export const pyra: HeroDef = {
             radius: 120,
             filter: { team: 'enemy' },
             onHit: [
-              { type: 'damage', damageType: 'magic', amount: { base: [70, 110, 150, 190], apRatio: 0.75 } },
+              { type: 'damage', damageType: 'magic', amount: { base: [70, 110, 150, 190], apRatio: 1.05 } },
             ],
           },
         },
@@ -84,7 +84,7 @@ export const pyra: HeroDef = {
             {
               filter: { team: 'enemy' },
               onTick: [
-                { type: 'damage', damageType: 'magic', amount: { base: [15, 22, 29, 36], apRatio: 0.12 } },
+                { type: 'damage', damageType: 'magic', amount: { base: [15, 22, 29, 36], apRatio: 0.15 } },
               ],
               whileInside: [{ type: 'status', status: 'slow', power: 0.25, durationMs: 500 }],
             },
@@ -111,7 +111,7 @@ export const pyra: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'meteor',
           onHit: [
-            { type: 'damage', damageType: 'magic', amount: { base: [300, 450], apRatio: 1.0 } },
+            { type: 'damage', damageType: 'magic', amount: { base: [300, 450], apRatio: 1.4 } },
           ],
         },
       ],

@@ -57,14 +57,24 @@ const SKILL_DPS_BONUS = 1.3;
  * until it dies. Lifesteal / regen ignored (pessimistic).
  */
 export function campDamageEstimate(hero: SimHero, monsters: readonly MonsterLike[]): number {
-  const s = hero.stats;
-  const dps = Math.max(1, s.ad * s.attackSpeed * SKILL_DPS_BONUS);
+  return partyDamageEstimate([hero], monsters);
+}
+
+/** Same for a group hitting together (average armor of the group: anyone may be the target). */
+export function partyDamageEstimate(party: readonly SimHero[], monsters: readonly MonsterLike[]): number {
+  if (party.length === 0) return Infinity;
+  let dps = 0;
+  let armor = 0;
+  for (const h of party) {
+    dps += Math.max(1, h.stats.ad * h.stats.attackSpeed * SKILL_DPS_BONUS);
+    armor += h.stats.armor / party.length;
+  }
   const list = [...monsters].sort((a, b) => a.hp - b.hp);
   let t = 0;
   let taken = 0;
   for (const m of list) {
     t += m.hp / (dps * mitigation(m.stats.armor));
-    taken += m.stats.ad * m.stats.attackSpeed * mitigation(s.armor) * t;
+    taken += m.stats.ad * m.stats.attackSpeed * mitigation(armor) * t;
   }
   return taken;
 }

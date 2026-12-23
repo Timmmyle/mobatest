@@ -9,7 +9,7 @@
  * Class trait (fighter): a basic attack heals the attacker 3% of its missing HP, applied after
  * the round's damage (so a hero dying this tick is not healed back).
  */
-import { CLASS_TRAITS, HERO_KILL_GOLD, mitigate, respawnTimeMs, type HeroClass } from '@rift/shared';
+import { CLASS_TRAITS, HERO_KILL_GOLD, MULTI_KILL_WINDOW_MS, mitigate, respawnTimeMs, type HeroClass } from '@rift/shared';
 import { interruptHero } from '../skills/cast';
 import { healUnit } from '../skills/effects';
 import { fireDeathNearby, fireHooks } from '../skills/hooks';
@@ -147,8 +147,16 @@ function killHero(world: World, hero: SimHero, killerId: string | undefined): vo
   hero.castQueue.length = 0;
 
   const killer = killerId ? world.getUnit(killerId) : undefined;
+  let multiKill = 0;
+  let firstBlood = false;
   if (isHero(killer) && killer.team !== hero.team) {
     killer.kills++;
+    killer.multiKills = now - killer.lastKillAt <= MULTI_KILL_WINDOW_MS ? killer.multiKills + 1 : 1;
+    killer.lastKillAt = now;
+    multiKill = killer.multiKills;
+    let total = 0;
+    for (const h of world.heroes.values()) total += h.kills;
+    firstBlood = total === 1;
     heroKillRewards(world, killer, hero);
   }
   const assistIds: string[] = [];
@@ -175,6 +183,8 @@ function killHero(world: World, hero: SimHero, killerId: string | undefined): vo
       ...(killerId ? { killerId } : {}),
       assistIds,
       respawnAt: hero.respawnAt,
+      ...(multiKill > 0 ? { multiKill } : {}),
+      ...(firstBlood ? { firstBlood } : {}),
     },
   });
 }

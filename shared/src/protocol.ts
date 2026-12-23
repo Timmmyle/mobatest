@@ -205,6 +205,10 @@ export interface DeathEvent {
   assistIds: string[];
   /** Heroes only: match time (ms) when the hero respawns. */
   respawnAt?: number;
+  /** Hero killed by a hero: kills in a row of the killer within MULTI_KILL_WINDOW_MS (2 = double kill). */
+  multiKill?: number;
+  /** First hero of the match killed by a hero. */
+  firstBlood?: boolean;
 }
 
 export interface RespawnEvent {

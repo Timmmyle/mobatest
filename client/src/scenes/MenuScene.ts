@@ -4,6 +4,7 @@ import { httpBaseOf, prewarmServer, serverUrl } from '../net';
 import { Backdrop } from '../ui/backdrop';
 import { hasSavedProfile, loadProfile, NAME_MAX, sanitizeName, saveProfile } from '../ui/profile';
 import { FONT, label, makeButton, makePanel, makeSettingsBlock, PAL } from '../ui/widgets';
+import { cssPerUnit, useUiCamera, viewSize } from '../render/display';
 
 /** 'room' = custom room with friends (create one, or join one by code: registry 'roomCode'). */
 export type PlayMode = 'bots' | 'online' | 'room';
@@ -27,6 +28,7 @@ export class MenuScene extends Phaser.Scene {
   }
 
   create(): void {
+    useUiCamera(this);
     audio.install();
     audio.playMusic('menu');
     // Wake a sleeping free-tier server early (see net/wakeup.ts); no-op after the first call.
@@ -86,8 +88,7 @@ export class MenuScene extends Phaser.Scene {
     this.codeInput?.remove();
     this.codeInput = null;
     if (this.nameInput) this.nameInput.style.display = '';
-    const w = this.scale.width;
-    const h = this.scale.height;
+    const { width: w, height: h } = viewSize(this);
     this.backdrop.resize(w, h);
     const root = this.add.container(0, 0);
     this.root = root;
@@ -103,10 +104,8 @@ export class MenuScene extends Phaser.Scene {
     const by = top + 175;
     if (this.nameInput) {
       const r = this.game.canvas.getBoundingClientRect();
-      const sx = r.width / w || 1;
-      const sy = r.height / h || 1;
-      this.nameInput.style.left = `${r.left + (cx - 130) * sx}px`;
-      this.nameInput.style.top = `${r.top + (by - 18) * sy}px`;
+      const k = cssPerUnit();
+      Object.assign(this.nameInput.style, { left: `${r.left + (cx - 130) * k}px`, top: `${r.top + (by - 18) * k}px`, transformOrigin: '0 0', transform: `scale(${k})` });
     }
     root.add(label(this, cx, by - 30, 'Tên của bạn', 13, PAL.dim));
 
@@ -137,8 +136,7 @@ export class MenuScene extends Phaser.Scene {
 
   private openSettings(): void {
     if (this.overlay) return;
-    const w = this.scale.width;
-    const h = this.scale.height;
+    const { width: w, height: h } = viewSize(this);
     const cx = w / 2;
     const cy = h / 2;
     const pw = 400;
@@ -165,8 +163,7 @@ export class MenuScene extends Phaser.Scene {
   /** "Play with friends": create a custom room (lobby with bots), or join one by its code. */
   private openRoom(): void {
     if (this.overlay) return;
-    const w = this.scale.width;
-    const h = this.scale.height;
+    const { width: w, height: h } = viewSize(this);
     const cx = w / 2;
     const cy = h / 2;
     const pw = 440;
@@ -210,11 +207,10 @@ export class MenuScene extends Phaser.Scene {
     el.autocomplete = 'off';
     el.setAttribute('data-testid', 'room-code');
     const r = this.game.canvas.getBoundingClientRect();
-    const sx = r.width / this.scale.width || 1;
-    const sy = r.height / this.scale.height || 1;
+    const k = cssPerUnit();
     Object.assign(el.style, {
       position: 'absolute', width: '200px', height: '40px', boxSizing: 'border-box', padding: '0 10px',
-      left: `${r.left + (cx - 100) * sx}px`, top: `${r.top + (cy - 20) * sy}px`,
+      left: `${r.left + (cx - 100) * k}px`, top: `${r.top + (cy - 20) * k}px`, transformOrigin: '0 0', transform: `scale(${k})`,
       font: `bold 22px ${FONT}`, letterSpacing: '4px', textAlign: 'center', textTransform: 'uppercase',
       color: '#fde047', background: '#141a2b', border: '2px solid #3a4766', outline: 'none', zIndex: '30',
     } satisfies Partial<CSSStyleDeclaration>);

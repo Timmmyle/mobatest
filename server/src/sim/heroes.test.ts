@@ -71,7 +71,7 @@ describe('Aldric', () => {
     h.cast(h.a, 3, { x: 700, y: ROW_Y }, 'b');
     expect(h.a.motion?.kind).toBe('leap');
     h.run(10);
-    const raw = 150 + h.a.stats.ad + 0.25 * 200_000;
+    const raw = 115 + 1.45 * h.a.stats.ad + 0.25 * 200_000;
     expect(damageTo(h.events, 'b')).toBeCloseTo(mitigate(raw, h.b.stats.armor), 0);
   });
 });

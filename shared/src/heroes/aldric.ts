@@ -37,7 +37,7 @@ export const aldric: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'slash',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [70, 110, 150, 190], adRatio: 0.8 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [50, 85, 125, 160], adRatio: 1.15 } },
           ],
         },
       ],
@@ -86,7 +86,7 @@ export const aldric: HeroDef = {
             {
               type: 'damage',
               damageType: 'physical',
-              amount: { base: [150, 250], adRatio: 1.0, targetMissingHpPct: 0.25 },
+              amount: { base: [115, 210], adRatio: 1.45, targetMissingHpPct: 0.25 },
             },
           ],
         },

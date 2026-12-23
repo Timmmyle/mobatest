@@ -46,6 +46,8 @@
  *    a healthy bot (HP ≥ BOT_BUSH_CHECK_HP, not farming a camp, spot outside dangerous towers, no visible
  *    hero to answer) walks into that bush, which reveals the hero by the bush rules. An enemy that
  *    entered a bush unseen stays unknown.
+ *  - team play (bots/team.ts): the planner gives each bot its lane / jungle job (lanes the humans of the
+ *    team do not play first) and calls bots to team fights and to the boss.
  * Every random choice uses the bot's own Rng seeded from the match seed + hero id.
  */
 import {
@@ -96,6 +98,8 @@ import {
   BOT_BUSH_CHECK_HP,
   BOT_BUSH_CHECK_RANGE,
   BOT_BUSH_MEMORY_MS,
+  BOT_BOSS_GATHER_RADIUS,
+  BOT_FIGHT_RADIUS,
   SIDESTEP_MS,
   STUCK_CHECK_MS,
   STUCK_MIN_MOVE,
@@ -108,6 +112,7 @@ import { buyBlocker, canShop, sellRefund } from '../systems/shop';
 import { campDamageEstimate, campMonsters, campResetting, campSide, freshMonsters } from './camps';
 import { makePath, pointAt, project, steerToward, type NavPath } from './nav';
 import { NavFollower, navGrid } from './pathfind';
+import { teamPlanners, type Job, type TeamCall } from './team';
 
 export type BotRole = 'lane' | 'jungle';
 
@@ -197,7 +202,9 @@ const SLOTS: readonly SkillSlot[] = [3, 1, 2];
 
 export class HeroBot {
   readonly heroId: string;
-  readonly role: BotRole;
+  role: BotRole;
+  /** Created with an explicit lane / role: the team planner leaves it alone. */
+  readonly fixedJob: boolean;
   /** Lane played (jungler: the lane it helps while no camp is worth waiting for). */
   lane: LaneId;
   /** [fountain, ...lane waypoints] of `lane`. */
@@ -265,6 +272,20 @@ export class HeroBot {
     this.role = opts.role ?? (given ? 'lane' : def.role);
     this.lane = given ?? def.lane ?? 'top';
     this.path = this.lanePaths.get(this.lane) ?? makePath([base.fountain]);
+    this.fixedJob = !!given || opts.role !== undefined;
+  }
+
+  get job(): Job {
+    return this.role === 'jungle' ? 'jungle' : this.lane;
+  }
+
+  /** New job from the team planner. */
+  setJob(job: Job): void {
+    if (job === this.job) return;
+    this.dropCamp();
+    this.idleLaneAt = -1;
+    this.role = job === 'jungle' ? 'jungle' : 'lane';
+    if (job !== 'jungle') this.setLane(job);
   }
 
   private setLane(id: LaneId): void {
@@ -332,6 +353,9 @@ export class HeroBot {
     }
     // an enemy hero we saw slip into a bush: go and check it (reveals it per the bush rules)
     if (this.checkBush(hero, danger)) return;
+    // team fight / boss party
+    const call = teamPlanners(world)[hero.team].callFor(hero.id);
+    if (call && this.answerCall(hero, call, danger)) return;
     // jungle camp (jungler, or a laner with nothing to do on its lane)
     const camp = this.campTask(hero, danger);
     if (camp) {
@@ -695,6 +719,50 @@ export class HeroBot {
     this.stopAttack(hero);
     this.navWalk(hero, h);
     return true;
+  }
+
+  // ── team calls ──
+
+  /** Goes to the team fight / boss and takes part in it. false = nothing to do there (play on as usual). */
+  /** In the middle of a jungle camp (already hit it). */
+  get farming(): boolean {
+    return this.campId !== '' && this.campEngaged;
+  }
+
+  private answerCall(hero: SimHero, call: TeamCall, danger: readonly SimNpc[]): boolean {
+    const d = Math.hypot(call.x - hero.x, call.y - hero.y);
+    const foe = this.heroThreat(hero, danger) ?? (d <= BOT_FIGHT_RADIUS ? this.fightTarget(hero, call, danger) : undefined);
+    if (foe) {
+      this.fight(hero, foe);
+      return true;
+    }
+    if (call.kind === 'boss' && call.attacking && d <= BOT_BOSS_GATHER_RADIUS * 1.5) {
+      if (this.campId !== call.camp!.id) {
+        this.campId = call.camp!.id;
+        this.campEngaged = false;
+      }
+      return this.farm(hero, call.camp!);
+    }
+    this.stopAttack(hero);
+    // boss: wait beside it until the party is complete
+    if (d > (call.kind === 'boss' ? BOT_BOSS_GATHER_RADIUS * 0.6 : 200)) this.navWalk(hero, call);
+    else this.input(hero, { x: 0, y: 0 }, call);
+    return true;
+  }
+
+  /** Enemy hero to focus in a team fight: weakest one we can reach safely, near ones preferred. */
+  private fightTarget(hero: SimHero, call: TeamCall, danger: readonly SimNpc[]): SimHero | undefined {
+    let best: SimHero | undefined;
+    let bestScore = Infinity;
+    for (const f of this.enemyHeroes(hero)) {
+      if (f.invulnerable || Math.hypot(f.x - call.x, f.y - call.y) > BOT_FIGHT_RADIUS * 1.2 || this.attackSpotInDanger(danger, hero, f)) continue;
+      const score = Math.max(0, edge(hero, f) - hero.stats.attackRange) + (f.hp / f.stats.maxHp) * 400;
+      if (score < bestScore) {
+        bestScore = score;
+        best = f;
+      }
+    }
+    return best;
   }
 
   // ── jungle ──
@@ -1108,6 +1176,10 @@ function nearest<T extends SimUnit>(from: SimUnit, list: readonly T[], maxEdge: 
 
 /** Step 0: every bot thinks once. */
 export function botSystem(world: World): void {
+  if (world.bots.size === 0) return;
+  const plan = teamPlanners(world);
+  plan.blue.update();
+  plan.red.update();
   for (const b of world.bots.values()) b.think();
 }
 

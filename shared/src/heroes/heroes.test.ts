@@ -39,6 +39,17 @@ describe('hero data', () => {
     expect(new Set(heroes.map((h) => h.id)).size).toBe(heroes.length);
   });
 
+  it('skill 1 damage scales clearly with items (ratio high enough to feel a purchase)', () => {
+    for (const h of heroes) {
+      walk(h.skills[0], (n) => {
+        if (n.type !== 'damage') return;
+        const amount = n.amount as { adRatio?: number; apRatio?: number };
+        if (h.heroClass === 'mage') expect(amount.apRatio, h.id).toBeGreaterThanOrEqual(1);
+        else expect(amount.adRatio, h.id).toBeGreaterThanOrEqual(0.75);
+      });
+    }
+  });
+
   for (const h of heroes) {
     describe(h.id, () => {
       it('has a description-ready passive and skills with Vietnamese descriptions', () => {

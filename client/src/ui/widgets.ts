@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { uiPoint } from '../render/display';
 import { audio, audioSettings } from '../audio';
 import { castSettings } from '../input/castSettings';
 
@@ -105,7 +106,7 @@ export function makeSlider(
   };
   let dragging = false;
   const apply = (p: Phaser.Input.Pointer): void => {
-    set(Math.min(1, Math.max(0, (p.x - left) / w)));
+    set(Math.min(1, Math.max(0, (uiPoint(p).x - left) / w)));
     refresh();
   };
   zone.on('pointerdown', (p: Phaser.Input.Pointer) => {

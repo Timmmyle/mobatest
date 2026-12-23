@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { viewSize } from '../render/display';
 import { SKILL_MAX_RANK, ULT_UNLOCK_LEVELS, type CastFailReason, type HeroDef, type SkillSlot } from '@rift/shared';
 import type { GameNet, HeroView, Snapshot } from '../net';
 import { castSettings, uiState } from '../input/castSettings';
@@ -318,7 +319,7 @@ export class SkillBar {
     const pad = 8;
     const tw = this.tipText.width;
     const th = this.tipText.height;
-    const sw = this.scene.scale.width;
+    const sw = viewSize(this.scene).width;
     let x = this.ox + anchorX - tw / 2;
     x = Phaser.Math.Clamp(x, pad + 4, sw - tw - pad - 4);
     const y = this.oy - S - 10 - BAR_H - 26;

@@ -43,7 +43,7 @@ export const vesk: HeroDef = {
           angleDeg: 80,
           filter: { team: 'enemy' },
           fx: 'shadowClaw',
-          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [65, 100, 135, 170], adRatio: 0.75 } }],
+          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [40, 75, 105, 140], adRatio: 1.1 } }],
         },
       ],
     },

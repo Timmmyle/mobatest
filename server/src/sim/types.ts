@@ -309,6 +309,9 @@ export interface SimHero extends SimUnit {
   // ── death / score ──
   respawnAt: number;
   kills: number;
+  /** Kills in the running multi kill and the time of the last one. */
+  multiKills: number;
+  lastKillAt: number;
   deaths: number;
   assists: number;
   /** Enemy heroes (summons credit their owner) that damaged or crowd-controlled this hero → last time (assists). */
@@ -343,7 +346,7 @@ export interface StructureInfo {
   tier: 'outer' | 'inner' | 'nexus' | 'core';
   /** TowerPlacement lane ('top' | 'bot' | 'base'). */
   lane: string;
-  /** Raw damage per shot (0 = does not shoot, e.g. the nexus). */
+  /** Raw damage per shot (0 = does not shoot). */
   damage: number;
   range: number;
   /** Hero hit by the previous consecutive shots (ramp) and how many shots in a row. */
@@ -364,6 +367,10 @@ export interface MonsterInfo {
   gold: number;
   /** Walking home after a leash reset: invulnerable, ignores everyone. */
   returning: boolean;
+  /** Progress sample while walking (chase or way home): position and time of the last real progress. */
+  progressAt: number;
+  progressX: number;
+  progressY: number;
 }
 
 /** Lane minion data (M5). */
@@ -390,7 +397,7 @@ export interface MinionInfo {
 
 /** Engine-driven non-hero unit: towers, nexus, monsters, minions (later herald). */
 export interface SimNpc extends SimUnit {
-  /** null = never attacks (nexus). */
+  /** null = never attacks. */
   attack: AttackProfile | null;
   targetId: string;
   attackReadyAt: number;

@@ -9,6 +9,7 @@ import { ProjectileLayer } from '../render/projectileRenderer';
 import { DamageNumbers } from '../render/floatText';
 import { attackTargetOf, frame } from '../render/frameState';
 import { visibleLock } from '../render/fxLogic';
+import { display, snapScroll } from '../render/display';
 import { FogLayer } from '../render/fogLayer';
 import { LockWatch } from '../render/lockWatch';
 import { HotKeys, HUD_EVENTS } from '../input/HotKeys';
@@ -74,7 +75,7 @@ export class GameScene extends Phaser.Scene {
     // Pad the camera bounds by half a viewport on every side so the locked camera can
     // keep the hero centered even at the map edges (area outside the map shows background).
     const fitBounds = (): void => {
-      const cam = this.cameras.main;
+      const cam = this.cameras.main.setZoom(display.scale);
       const halfW = cam.width / cam.zoom / 2;
       const halfH = cam.height / cam.zoom / 2;
       cam.setBounds(-halfW, -halfH, worldW + halfW * 2, worldH + halfH * 2);
@@ -209,8 +210,8 @@ export class GameScene extends Phaser.Scene {
       }
     }
     this.wasLocked = this.input2.cameraLocked && !!snap.local;
-    cam.scrollX = Math.round(cam.scrollX);
-    cam.scrollY = Math.round(cam.scrollY);
+    cam.scrollX = snapScroll(cam.scrollX, cam.width, cam.zoom);
+    cam.scrollY = snapScroll(cam.scrollY, cam.height, cam.zoom);
     this.input2.update();
     const hover = this.input2.hoverId ? (this.latestEnemies.find((e) => e.id === this.input2.hoverId) ?? null) : null;
     this.indicator.update(snap, this.skillInput.aiming, this.input2.aim, hover);

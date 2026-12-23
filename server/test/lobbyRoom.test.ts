@@ -124,4 +124,54 @@ describe('MatchRoom custom room lobby', () => {
     expect(heroes(room)).toHaveLength(2);
     await other.leave();
   });
+
+  const noTwins = (room: MatchRoom) => {
+    for (const team of ['blue', 'red']) {
+      const ids = heroes(room).filter((h) => h.team === team).map((h) => h.heroId);
+      expect(new Set(ids).size, `${team}: ${ids.join(', ')}`).toBe(ids.length);
+    }
+  };
+  const heroOf = (room: MatchRoom, c: { sessionId: string }) => room.state.heroes.get(heroIdOf(c.sessionId))!;
+
+  it('no hero twice in a team: a bot on the same hero gives way, also when switching teams', async () => {
+    const room = await colyseus.createRoom<MatchRoom>(ROOM_MATCH, { lobby: true, mapId: 'test', seed: 9 });
+    const host = await colyseus.connectTo(room, { name: 'Host', team: 'blue', heroId: 'rex' });
+    host.onMessage('*', () => {});
+    for (let i = 0; i < TEAM_SIZE; i++) host.send(C2S.lobbyAddBot, { team: 'red' });
+    for (let i = 0; i < TEAM_SIZE - 2; i++) host.send(C2S.lobbyAddBot, { team: 'blue' });
+    await settle(room);
+
+    // the friend picks a hero that a red bot already plays, then switches to the full red team
+    const taken = heroes(room).find((h) => h.team === 'red')!.heroId;
+    const friend = await colyseus.sdk.joinById(room.roomId, { name: 'Friend', heroId: taken });
+    friend.onMessage('*', () => {});
+    await settle(room);
+    noTwins(room);
+    friend.send(C2S.lobbySetTeam, { team: 'red' });
+    await settle(room);
+    expect(heroOf(room, friend).team).toBe('red');
+    expect(heroOf(room, friend).heroId).toBe(taken);
+    expect(heroes(room)).toHaveLength(MAX_PLAYERS);
+    expect(heroes(room).filter((h) => h.team === 'red')).toHaveLength(TEAM_SIZE);
+    noTwins(room);
+
+    // full room: a third player on the same hero goes to the other team and keeps it
+    const third = await colyseus.sdk.joinById(room.roomId, { name: 'Third', heroId: taken });
+    third.onMessage('*', () => {});
+    await settle(room);
+    expect(heroOf(room, third)).toMatchObject({ team: 'blue', heroId: taken });
+    // ... and cannot switch next to the friend
+    third.send(C2S.lobbySetTeam, { team: 'red' });
+    await settle(room);
+    expect(heroOf(room, third).team).toBe('blue');
+
+    // both teams have a player on it: the fourth gets another hero
+    const fourth = await colyseus.sdk.joinById(room.roomId, { name: 'Fourth', heroId: taken });
+    fourth.onMessage('*', () => {});
+    await settle(room);
+    expect(heroOf(room, fourth).heroId).not.toBe(taken);
+    expect(heroes(room)).toHaveLength(MAX_PLAYERS);
+    noTwins(room);
+    for (const c of [fourth, third, friend, host]) await c.leave();
+  });
 });

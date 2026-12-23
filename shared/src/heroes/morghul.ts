@@ -52,7 +52,7 @@ export const morghul: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'soulDrain',
           effects: [
-            { type: 'damage', damageType: 'magic', amount: { base: [65, 100, 135, 170], apRatio: 0.7 } },
+            { type: 'damage', damageType: 'magic', amount: { base: [65, 100, 135, 170], apRatio: 1 } },
             { type: 'heal', to: 'caster', amount: { lastDamagePct: 0.5 } },
           ],
         },
@@ -75,7 +75,7 @@ export const morghul: HeroDef = {
           at: 'caster',
           filter: { team: 'enemy' },
           fx: 'boneBurst',
-          onHit: [{ type: 'damage', damageType: 'magic', amount: { base: [30, 55, 80, 105], apRatio: 0.4 } }],
+          onHit: [{ type: 'damage', damageType: 'magic', amount: { base: [30, 55, 80, 105], apRatio: 0.55 } }],
         },
         {
           kind: 'self',
@@ -104,7 +104,7 @@ export const morghul: HeroDef = {
           groups: [
             {
               filter: { team: 'enemy' },
-              onTick: [{ type: 'damage', damageType: 'magic', amount: { base: [32, 50], apRatio: 0.12 } }],
+              onTick: [{ type: 'damage', damageType: 'magic', amount: { base: [32, 50], apRatio: 0.15 } }],
             },
           ],
           onUnitDeath: {

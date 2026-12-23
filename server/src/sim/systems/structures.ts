@@ -12,7 +12,7 @@
  *  - nexus (core): invulnerable while a nexus-tier tower of its team stands.
  * `invulnerable` is recomputed every tick (step 4) and synced to clients.
  *
- * Tower AI (1 shot / attackSpeed): homing shot at an enemy within range (edge distance).
+ * Tower and nexus AI (1 shot / attackSpeed): homing shot at an enemy within range (edge distance).
  *  1. An enemy hero that damaged an allied hero (both within range) during the last damage step
  *     → switch to that hero (aggro).
  *  2. Otherwise keep the current target while it stays valid and in range.
@@ -25,7 +25,7 @@
  * Destroyed nexus: World.endMatch(other team).
  */
 import {
-  NEXUS_HP,
+  NEXUS_STATS,
   TOWER_GOLD_TEAM,
   TOWER_STATS,
   towerDamage,
@@ -120,11 +120,11 @@ export function spawnStructures(world: World): void {
   }
   for (const team of ['blue', 'red'] as const) {
     const p = world.map.bases[team].nexus;
-    makeStructure(world, `${team}-nexus`, 'nexus', team, p.x, p.y, NEXUS_RADIUS, structureStats(NEXUS_HP, 0, 0, 1), {
+    makeStructure(world, `${team}-nexus`, 'nexus', team, p.x, p.y, NEXUS_RADIUS, structureStats(NEXUS_STATS.maxHp, NEXUS_STATS.damage, NEXUS_STATS.range, NEXUS_STATS.attackSpeed), {
       tier: 'core',
       lane: 'base',
-      damage: 0,
-      range: 0,
+      damage: NEXUS_STATS.damage,
+      range: NEXUS_STATS.range,
       rampTargetId: '',
       rampHits: 0,
       aggroHeroId: '',

@@ -10,6 +10,7 @@ import {
   CLASS_LABEL, CLASS_TRAIT_TEXT, DIFFICULTY_LABEL, WORLD_LABEL, heroStatLines, isPlayable, resolveSelection, rosterByClass, type RosterEntry,
 } from '../ui/roster';
 import { FONT, label, makeButton, PAL } from '../ui/widgets';
+import { useUiCamera, viewSize } from '../render/display';
 import type { PlayMode } from './MenuScene';
 
 const MARGIN = 24;
@@ -43,6 +44,7 @@ export class HeroSelectScene extends Phaser.Scene {
   }
 
   create(): void {
+    useUiCamera(this);
     audio.install();
     audio.playMusic('menu');
     this.mode = (this.registry.get('playMode') as PlayMode | undefined) ?? 'bots';
@@ -113,8 +115,7 @@ export class HeroSelectScene extends Phaser.Scene {
 
   private build(): void {
     this.root?.destroy();
-    const w = this.scale.width;
-    const h = this.scale.height;
+    const { width: w, height: h } = viewSize(this);
     this.backdrop.resize(w, h);
     const root = this.add.container(0, 0);
     this.root = root;

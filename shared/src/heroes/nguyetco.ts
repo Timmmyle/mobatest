@@ -46,7 +46,7 @@ export const nguyetco: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'iceArrow',
           onHit: [
-            { type: 'damage', damageType: 'magic', amount: { base: [65, 100, 135, 170], apRatio: 0.7 } },
+            { type: 'damage', damageType: 'magic', amount: { base: [65, 100, 135, 170], apRatio: 1 } },
             { type: 'status', status: 'slow', power: 0.25, durationMs: 1500, fx: 'slow' },
             FROST,
           ],
@@ -72,7 +72,7 @@ export const nguyetco: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'iceRing',
           onHit: [
-            { type: 'damage', damageType: 'magic', amount: { base: [50, 85, 120, 155], apRatio: 0.5 } },
+            { type: 'damage', damageType: 'magic', amount: { base: [50, 85, 120, 155], apRatio: 0.7 } },
             { type: 'status', status: 'stun', durationMs: 1000, fx: 'freeze' },
             FROST,
           ],
@@ -101,7 +101,7 @@ export const nguyetco: HeroDef = {
             {
               filter: { team: 'enemy' },
               onEnter: [FROST],
-              onTick: [{ type: 'damage', damageType: 'magic', amount: { base: [22, 35], apRatio: 0.18 } }],
+              onTick: [{ type: 'damage', damageType: 'magic', amount: { base: [22, 35], apRatio: 0.23 } }],
               whileInside: [{ type: 'status', status: 'slow', power: 0.4, durationMs: 0, fx: 'slow' }],
             },
           ],

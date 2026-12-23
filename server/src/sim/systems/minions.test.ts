@@ -101,6 +101,8 @@ const BOT_LANE = TEST_MAP.lanes.find((l) => l.id === 'bot')!;
 
 function towerWorld() {
   const w = new World({ map: TOWER_MAP, seed: 2, campDefs: {}, minions: false });
+  // tiny map: the nexus would reach the test positions
+  for (const n of w.npcs.values()) if (n.kind === 'nexus') n.structure!.damage = 0;
   return w;
 }
 

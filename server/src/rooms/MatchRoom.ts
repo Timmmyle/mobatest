@@ -195,9 +195,6 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   override onJoin(client: Client, options?: JoinOptions): void {
     this.applyBotOptions(options);
     if (this.state.phase === 'lobby' && !this.state.hostId) this.state.hostId = client.sessionId;
-    // full of heroes: a real player takes a bot's seat (preferably on the team they asked for)
-    if (this.world.heroes.size >= MAX_PLAYERS) this.removeBot(options?.team);
-    const team = this.pickTeam(options?.team);
     const name = typeof options?.name === 'string' && options.name ? options.name.slice(0, 24) : `Player ${this.clients.length}`;
     const heroClass = isHeroClass(options?.devClass) ? options.devClass : undefined;
     let heroId = typeof options?.heroId === 'string' && HEROES[options.heroId] ? options.heroId : '';
@@ -205,8 +202,17 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     // dev hero, rotating through the roster. Replaced by the hero-select phase in M6.
     if (!heroId && options?.devClass === undefined) heroId = defaultHeroId(this.joinCount);
     this.joinCount++;
+    // no hero twice in a team (GAME_DESIGN §7): another team if possible, else another hero for the player
+    const team = this.pickTeam(options?.team, heroId);
+    if (this.playerHas(team, heroId)) heroId = this.freeHeroLike(team, heroId);
+    // a real player takes a bot's seat in a full team, and always the seat of a bot playing the same hero
+    const twin = this.botWith(team, heroId);
+    const full = this.teamCounts()[team] >= TEAM_SIZE;
+    if (twin) this.removeHeroEverywhere(twin);
+    else if (full) this.removeBot(team);
     const sim = this.world.addHero({ id: heroIdOf(client.sessionId), team, heroId, name, ...(heroClass ? { heroClass } : {}) });
     this.addHeroState(sim, client.sessionId, false);
+    if (twin && !full) this.addBotHero(team); // same number of bots, with another hero
     this.rebalanceBots();
     client.view = new StateView();
     this.seen.set(client.sessionId, newSeen());
@@ -274,23 +280,28 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   }
 
   /**
-   * Lobby: moves a player's hero to `team`. A team full of players refuses; a full team with a bot
-   * swaps that bot to the player's old team.
+   * Lobby: moves a player's hero to `team`. A team full of players, or with a player on the same
+   * hero, refuses; a full team with a bot swaps that bot to the player's old team. A bot playing the
+   * same hero gets another one.
    */
   private moveToTeam(id: string, team: Team): void {
     const sim = this.world.heroes.get(id);
     const hs = this.state.heroes.get(id);
     if (!sim || !hs || sim.team === team) return;
     const from = sim.team;
-    if (this.teamCounts()[team] >= TEAM_SIZE) {
-      if (!this.hasBotOn(team)) return;
-      this.removeBot(team);
-      this.addBotHero(from);
-    }
+    const heroId = sim.def?.id ?? '';
+    if (this.playerHas(team, heroId)) return;
+    const twin = this.botWith(team, heroId);
+    const full = this.teamCounts()[team] >= TEAM_SIZE;
+    if (full && !this.hasBotOn(team)) return;
+    if (twin) this.removeHeroEverywhere(twin);
+    else if (full) this.removeBot(team);
     this.world.removeHero(id);
-    const moved = this.world.addHero({ id, team, heroId: sim.def?.id ?? '', name: sim.name, heroClass: sim.heroClass });
+    const moved = this.world.addHero({ id, team, heroId, name: sim.name, heroClass: sim.heroClass });
     hs.team = team;
     this.syncHero(hs, moved);
+    if (full) this.addBotHero(from);
+    else if (twin) this.addBotHero(team);
     this.afterLobbyChange();
   }
 
@@ -387,6 +398,33 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     const sim = this.world.addHero({ id, team, heroId, name });
     this.world.addBot(id);
     this.addHeroState(sim, '', true);
+  }
+
+  /** Does a player (connected or held for reconnection) of `team` play `heroId`? */
+  private playerHas(team: Team, heroId: string): boolean {
+    if (!heroId) return false;
+    for (const h of this.world.heroes.values()) {
+      if (h.team === team && h.def?.id === heroId && (!this.world.bots.has(h.id) || this.held.has(h.id))) return true;
+    }
+    return false;
+  }
+
+  /** Id of the bot of `team` playing `heroId`, if any. */
+  private botWith(team: Team, heroId: string): string | undefined {
+    if (!heroId) return undefined;
+    for (const id of this.world.bots.keys()) {
+      const h = this.world.heroes.get(id);
+      if (h && !this.held.has(id) && h.team === team && h.def?.id === heroId) return id;
+    }
+    return undefined;
+  }
+
+  /** A hero nobody in `team` plays, of the same class as `heroId` when there is one. */
+  private freeHeroLike(team: Team, heroId: string): string {
+    const used = new Set<string>();
+    for (const h of this.world.heroes.values()) if (h.team === team && h.def) used.add(h.def.id);
+    const free = Object.keys(HEROES).sort().filter((id) => !used.has(id));
+    return free.find((id) => HEROES[id]!.heroClass === HEROES[heroId]?.heroClass) ?? free[0] ?? heroId;
   }
 
   private removeHeroEverywhere(id: string): void {
@@ -720,16 +758,20 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     }
   }
 
-  private pickTeam(preferred?: Team): Team {
-    let blue = 0;
-    let red = 0;
-    for (const h of this.world.heroes.values()) {
-      if (h.team === 'blue') blue++;
-      else red++;
-    }
-    if (preferred === 'blue' && blue < TEAM_SIZE) return 'blue';
-    if (preferred === 'red' && red < TEAM_SIZE) return 'red';
-    return blue <= red ? 'blue' : 'red';
+  /**
+   * Team of a joining player: teams with a free seat (else a bot to replace); the asked one when it is
+   * among them; else one where no player has the same hero, with the fewest heroes, then players.
+   */
+  private pickTeam(preferred: Team | undefined, heroId: string): Team {
+    const counts = this.teamCounts();
+    const both: Team[] = ['blue', 'red'];
+    let open = both.filter((t) => counts[t] < TEAM_SIZE);
+    if (!open.length) open = both.filter((t) => this.hasBotOn(t));
+    if (preferred && open.includes(preferred)) return preferred;
+    const players: Record<Team, number> = { blue: 0, red: 0 };
+    for (const h of this.world.heroes.values()) if (!this.world.bots.has(h.id) || this.held.has(h.id)) players[h.team]++;
+    const cost = (t: Team) => (this.playerHas(t, heroId) ? 1000 : 0) + counts[t] * 20 + players[t];
+    return (open.length ? open : both).reduce((a, b) => (cost(b) < cost(a) ? b : a));
   }
 }
 

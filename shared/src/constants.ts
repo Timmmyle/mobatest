@@ -160,6 +160,14 @@ export const TOWER_STATS: Readonly<Record<'outer' | 'inner' | 'nexus', TowerStat
 /** Each consecutive tower shot on the same hero: +25% damage. */
 export const TOWER_RAMP_PER_HIT = 0.25;
 export const NEXUS_HP = 4_000;
+/** The nexus shoots like a tower (same target rules), a bit harder than the towers in front of it. */
+export const NEXUS_STATS: TowerStats = { maxHp: NEXUS_HP, damage: 190, range: 550, attackSpeed: 1 };
+
+/** Basic attacks of heroes slow enemy heroes: fraction of move speed removed, and for how long. */
+export const BASIC_HIT_SLOW = 0.45;
+export const BASIC_HIT_SLOW_MS = 500;
+/** Hero kills at most this far apart count as one multi kill (double, triple...). */
+export const MULTI_KILL_WINDOW_MS = 10_000;
 
 const minion = (maxHp: number, ad: number, attackRange: number): Stats => ({
   maxHp,

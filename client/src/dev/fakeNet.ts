@@ -159,6 +159,11 @@ export class FakeGameNet implements GameNet {
     this.emit('death', { unitId: 'me', unitKind: 'hero', killerId: 'bot2', assistIds: [], respawnAt: this.me.respawnAt });
   }
 
+  /** Dev helper: a multi kill of `n` by the local hero. */
+  demoMultiKill(n: number): void {
+    for (let i = 1; i <= n; i++) this.emit('death', { unitId: 'bot2', unitKind: 'hero', killerId: 'me', assistIds: [], multiKill: i, ...(i === 1 ? { firstBlood: true } : {}) });
+  }
+
   private tickCombat(timeMs: number, dt: number): void {
     const me = this.me;
     if (me.dead && timeMs >= me.respawnAt) {

@@ -5,6 +5,7 @@ import * as netNs from '../net';
 import type { GameNet, JoinMatch } from '../net';
 import { httpBaseOf, serverUrl, waitForServer } from '../net';
 import { FakeGameNet } from '../dev/fakeNet';
+import { useUiCamera, viewSize } from '../render/display';
 import { DEV_MAP } from '../dev/fakeMap';
 import { audio } from '../audio';
 import { parseDevJoin, shouldSkipMenu } from './launch';
@@ -44,6 +45,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   create(): void {
+    useUiCamera(this);
     this.attempt++;
     this.events.once('shutdown', () => this.closeWait());
     audio.install();
@@ -54,7 +56,7 @@ export class BootScene extends Phaser.Scene {
       return;
     }
     const label = this.add
-      .text(this.scale.width / 2, this.scale.height / 2, 'Đang kết nối...', { fontFamily: 'monospace', fontSize: '20px', color: '#e5e7eb' })
+      .text(viewSize(this).width / 2, viewSize(this).height / 2, 'Đang kết nối...', { fontFamily: 'monospace', fontSize: '20px', color: '#e5e7eb' })
       .setOrigin(0.5);
     void this.start(label, join);
   }
@@ -147,7 +149,7 @@ class WaitScreen {
   }
 
   private layout(): void {
-    const { width, height } = this.scene.scale;
+    const { width, height } = viewSize(this.scene);
     const cx = width / 2;
     const cy = height / 2;
     const barW = Math.min(420, width - 60);
@@ -179,6 +181,6 @@ class WaitScreen {
     this.elapsed.destroy();
     this.tip.destroy();
     this.back?.objs.forEach((o) => o.destroy());
-    this.title.setPosition(this.scene.scale.width / 2, this.scene.scale.height / 2);
+    this.title.setPosition(viewSize(this.scene).width / 2, viewSize(this.scene).height / 2);
   }
 }

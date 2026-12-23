@@ -148,6 +148,7 @@ export class GameAudio {
     const pos = this.posOf(ev.unitId);
     switch (ev.unitKind) {
       case 'hero':
+        if ((ev.multiKill ?? 0) >= 2 || ev.firstBlood) audio.play('multiKill', 0.9);
         if (ev.unitId === localId) audio.play('death');
         else if (ev.killerId === localId) audio.play('kill');
         else if (pos) this.at('heroDown', pos.x, pos.y, 0.8);

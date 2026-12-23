@@ -37,7 +37,7 @@ export const kage: HeroDef = {
           radius: 24,
           filter: { team: 'enemy' },
           fx: 'dart',
-          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [70, 110, 150, 190], adRatio: 0.8 } }],
+          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [45, 85, 120, 160], adRatio: 1.15 } }],
         },
       ],
     },
@@ -91,7 +91,7 @@ export const kage: HeroDef = {
                 {
                   type: 'damage',
                   damageType: 'physical',
-                  amount: { base: [160, 260], adRatio: 1.1 },
+                  amount: { base: [120, 215], adRatio: 1.6 },
                   multiplierIf: [{ condition: { targetHpBelowPct: 0.3 }, multiplier: 2 }],
                 },
               ],

@@ -65,7 +65,7 @@ export const thietnguu: HeroDef = {
           hitRadius: 45,
           filter: { team: 'enemy' },
           onHitAlongPath: [
-            { type: 'damage', damageType: 'physical', amount: { base: [60, 100, 140, 180], adRatio: 0.6 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [45, 85, 125, 160], adRatio: 0.85 } },
             { type: 'status', status: 'knockback', distance: 200, origin: 'aim', durationMs: 0, fx: 'knockback' },
           ],
         },
@@ -90,7 +90,7 @@ export const thietnguu: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'lionRoar',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [100, 160], adRatio: 0.5 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [85, 140], adRatio: 0.75 } },
             { type: 'status', status: 'silence', durationMs: 1500, fx: 'silence' },
           ],
         },

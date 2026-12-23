@@ -63,7 +63,7 @@ export const gorrum: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'rockThrow',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [60, 100, 140, 180], adRatio: 0.6 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [45, 85, 125, 160], adRatio: 0.85 } },
             { type: 'status', status: 'stun', durationMs: 750, fx: 'stun' },
           ],
         },
@@ -117,7 +117,7 @@ export const gorrum: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'earthquake',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [140, 220], adRatio: 0.7 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [120, 195], adRatio: 1 } },
             { type: 'status', status: 'stun', durationMs: 1250, fx: 'stun' },
           ],
         },

@@ -5,6 +5,7 @@ import type { GameNet, RosterEntry } from '../net';
 import { TEAM_COLOR, css } from '../render/colors';
 import { Backdrop } from '../ui/backdrop';
 import { label, makeButton, makePanel, PAL } from '../ui/widgets';
+import { useUiCamera, viewSize } from '../render/display';
 import { leaveToMenu } from './flow';
 
 const TEAM_NAME: Record<Team, string> = { blue: 'Đội Xanh', red: 'Đội Đỏ' };
@@ -28,6 +29,7 @@ export class LobbyScene extends Phaser.Scene {
   }
 
   create(): void {
+    useUiCamera(this);
     audio.install();
     audio.playMusic('menu');
     this.net = this.registry.get('net') as GameNet;
@@ -66,8 +68,7 @@ export class LobbyScene extends Phaser.Scene {
 
   private build(): void {
     this.root?.destroy();
-    const w = this.scale.width;
-    const h = this.scale.height;
+    const { width: w, height: h } = viewSize(this);
     this.backdrop.resize(w, h);
     const root = this.add.container(0, 0);
     this.root = root;
@@ -115,8 +116,11 @@ export class LobbyScene extends Phaser.Scene {
     if (local) {
       const other: Team = local.team === 'blue' ? 'red' : 'blue';
       const otherHumans = roster.filter((r) => r.team === other && !r.isBot).length;
-      const sw = makeButton(this, cx, y, 300, 40, `Chuyển sang ${TEAM_NAME[other]}`, () => this.net.lobby?.({ type: 'setTeam', team: other }), { size: 16 });
-      sw.setEnabled(otherHumans < TEAM_SIZE);
+      // same rule as the server: no hero twice among the players of a team (a bot just gets another hero)
+      const taken = roster.some((r) => r.team === other && !r.isBot && r.heroId === local.heroId);
+      const text = taken ? `${TEAM_NAME[other]} đã có ${HEROES[local.heroId]?.name ?? local.heroId}` : `Chuyển sang ${TEAM_NAME[other]}`;
+      const sw = makeButton(this, cx, y, 300, 40, text, () => this.net.lobby?.({ type: 'setTeam', team: other }), { size: 16 });
+      sw.setEnabled(!taken && otherHumans < TEAM_SIZE);
       root.add(sw.objs);
       y += 56;
     }
@@ -166,7 +170,7 @@ export class LobbyScene extends Phaser.Scene {
       this.scene.start('Game');
       return;
     }
-    const sig = `${snap.hostId}|${this.fillBots}|${(snap.roster ?? []).map((r) => `${r.id}:${r.team}:${r.isBot}:${r.name}`).join(',')}`;
+    const sig = `${snap.hostId}|${this.fillBots}|${(snap.roster ?? []).map((r) => `${r.id}:${r.heroId}:${r.team}:${r.isBot}:${r.name}`).join(',')}`;
     if (sig !== this.sig) {
       this.sig = sig;
       this.build();

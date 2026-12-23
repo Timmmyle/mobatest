@@ -5,9 +5,9 @@ import { TEAM_COLOR, css } from '../render/colors';
 import { defOf, heroColor } from '../render/heroInfo';
 import { FONT } from './widgets';
 import { parseIcon } from './shopLogic';
-import { rowsKey, scoreRow, splitTeams, type ScoreRow } from './scoreboardLogic';
+import { matchRanks, rowsKey, scoreRow, splitTeams, type ScoreRow } from './scoreboardLogic';
 
-const W = 760;
+const W = 890;
 const ROW_H = 32;
 const HEAD_H = 28;
 const TEAM_H = 30;
@@ -16,9 +16,11 @@ const ICON = 26;
 const MAX_ROWS = TEAM_SIZE;
 
 /** Column x offsets from the panel's left edge. */
-const COL = { icon: 22, hero: 44, name: 140, level: 368, kda: 410, cs: 500, items: 560, gold: 700 };
+const COL = { rank: 22, icon: 66, hero: 88, name: 184, level: 412, kda: 454, score: 544, cs: 612, items: 664, gold: 834 };
 
 interface RowUi {
+  rank: Phaser.GameObjects.Text;
+  score: Phaser.GameObjects.Text;
   hero: Phaser.GameObjects.Text;
   name: Phaser.GameObjects.Text;
   level: Phaser.GameObjects.Text;
@@ -48,12 +50,14 @@ export class Scoreboard {
       return t;
     };
     const headY = PAD + HEAD_H / 2;
-    for (const [label, x] of [['Tướng', COL.hero], ['Người chơi', COL.name], ['Cấp', COL.level], ['K/D/A', COL.kda], ['CS', COL.cs], ['Đồ', COL.items], ['Vàng', COL.gold]] as const) {
+    for (const [label, x] of [['Hạng', COL.rank], ['Tướng', COL.hero], ['Người chơi', COL.name], ['Cấp', COL.level], ['K/D/A', COL.kda], ['Điểm', COL.score], ['CS', COL.cs], ['Đồ', COL.items], ['Vàng', COL.gold]] as const) {
       mkText(x, headY, 12, '#9ca3af').setText(label);
     }
     this.teamTitle = { blue: mkText(PAD, 0, 14, css(TEAM_COLOR.blue)), red: mkText(PAD, 0, 14, css(TEAM_COLOR.red)) };
     const mkRows = (): RowUi[] =>
       Array.from({ length: MAX_ROWS }, () => ({
+        rank: mkText(COL.rank + 8, 0, 14, '#fde047'),
+        score: mkText(COL.score, 0, 14, '#fde047'),
         hero: mkText(COL.hero, 0),
         name: mkText(COL.name, 0),
         level: mkText(COL.level, 0),
@@ -91,9 +95,10 @@ export class Scoreboard {
     const goldOf = new Map<string, number>();
     for (const hv of snap?.heroes ?? []) goldOf.set(hv.id, hv.gold);
     const split = splitTeams(roster);
+    const ranks = matchRanks(roster);
     const order: Team[] = myTeam === 'blue' ? ['blue', 'red'] : ['red', 'blue'];
     const rowsByTeam = new Map<Team, ScoreRow[]>();
-    for (const t of order) rowsByTeam.set(t, split[t].slice(0, MAX_ROWS).map((e) => scoreRow(e, goldOf.get(e.id))));
+    for (const t of order) rowsByTeam.set(t, split[t].slice(0, MAX_ROWS).map((e) => scoreRow(e, goldOf.get(e.id), ranks.get(e.id))));
     const key = order.map((t) => rowsKey(rowsByTeam.get(t)!)).join('#') + `|${myTeam}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
@@ -115,7 +120,7 @@ export class Scoreboard {
         const ui = this.ui[t][i]!;
         const r = rows[i];
         const cy = y + ROW_H / 2;
-        const all = [ui.hero, ui.name, ui.level, ui.kda, ui.cs, ui.gold, ...ui.letters];
+        const all = [ui.rank, ui.score, ui.hero, ui.name, ui.level, ui.kda, ui.cs, ui.gold, ...ui.letters];
         for (const o of all) o.setVisible(!!r);
         if (!r) {
           y += ROW_H;
@@ -127,6 +132,8 @@ export class Scoreboard {
         const hc = heroColor({ defId: r.heroId });
         g.fillStyle(hc, alpha).fillRect(COL.icon - ICON / 2, cy - ICON / 2, ICON, ICON);
         g.lineStyle(2, TEAM_COLOR[t], 1).strokeRect(COL.icon - ICON / 2, cy - ICON / 2, ICON, ICON);
+        ui.rank.setPosition(COL.rank + 8, cy).setText(r.rank).setAlpha(alpha);
+        ui.score.setPosition(COL.score, cy).setText(r.score).setAlpha(alpha);
         ui.hero.setPosition(COL.hero, cy).setText(def?.name ?? r.heroId).setAlpha(alpha);
         ui.name.setPosition(COL.name, cy).setText(r.name).setAlpha(alpha);
         ui.level.setPosition(COL.level, cy).setText(r.level).setAlpha(alpha);

@@ -6,6 +6,8 @@
  * estimated right away so `lastDamagePct` (drain) can be resolved in the same effect list.
  */
 import {
+  BASIC_HIT_SLOW,
+  BASIC_HIT_SLOW_MS,
   CC_STATUSES,
   CLASS_TRAITS,
   ccDuration,
@@ -388,7 +390,12 @@ export function dealDamage(world: World, source: SimUnit | undefined, target: Si
       target.lastCombatAt = now;
     }
   }
-  if (source && opts.basic) fireHooks(world, source, 'onBasicHit', target);
+  if (source && opts.basic) {
+    // one shared key: several attackers refresh the same slow, it never adds up
+    if (isHero(source) && isHero(target) && source.team !== target.team)
+      applyStatus(world, target, 'slow', BASIC_HIT_SLOW_MS, { sourceId: source.id, sourceTeam: source.team, power: BASIC_HIT_SLOW, key: 'basicHit' });
+    fireHooks(world, source, 'onBasicHit', target);
+  }
   if (source && opts.kind === 'skill' && opts.ctx?.source === 'skill') fireSkillHit(world, source, target, opts.ctx);
   const resist = damageType === 'physical' ? target.stats.armor : damageType === 'magic' ? target.stats.mr : 0;
   return damageType === 'true' ? amount : mitigate(amount, resist);

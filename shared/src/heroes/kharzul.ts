@@ -37,7 +37,7 @@ export const kharzul: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'bloodSlash',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [65, 100, 135, 170], adRatio: 0.75 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [45, 75, 110, 140], adRatio: 1.1 } },
             { type: 'heal', to: 'caster', amount: { lastDamagePct: 0.4 } },
           ],
         },
@@ -60,7 +60,7 @@ export const kharzul: HeroDef = {
           at: 'caster',
           filter: { team: 'enemy' },
           fx: 'demonRoar',
-          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [30, 50, 70, 90], adRatio: 0.4 } }],
+          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [20, 35, 55, 75], adRatio: 0.6 } }],
           onCaster: [{ type: 'heal', to: 'caster', amount: { perHit: [50, 70, 90, 110] } }],
         },
       ],

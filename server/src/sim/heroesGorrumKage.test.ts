@@ -256,7 +256,7 @@ describe('Kage', () => {
     expect(Math.abs(h.a.y - ROW_Y)).toBeLessThan(2);
     const high = damageTo(h.events, 'b');
     const ad = h.a.stats.ad;
-    expect(high).toBeCloseTo((160 + 1.1 * ad) * 1.2); // lands behind: passive applies
+    expect(high).toBeCloseTo((120 + 1.6 * ad) * 1.2); // lands behind: passive applies
 
     const low = harness(kage);
     low.b.stats = { ...low.b.stats, armor: 0 };

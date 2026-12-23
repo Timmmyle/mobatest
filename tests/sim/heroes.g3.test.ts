@@ -114,8 +114,8 @@ describe('Aldric (GD §6 fighter)', () => {
       h.run(6);
       expect(damageTo(h.events, 'b')).toBeCloseTo(mitigate(rawDmg(dmgOf(cone.onHit), r, h.a), 50), 6);
     }
-    // GD §6 sanity: rank 1 base is 70 and scales 0.8 AD
-    expect(scalarAt(dmgOf(cone.onHit).amount.base!, 1)).toBe(70);
+    // GD §6 sanity: rank 1 base is 50 and scales 1.15 AD
+    expect(scalarAt(dmgOf(cone.onHit).amount.base!, 1)).toBe(50);
   });
 
   it('1 – cone hits every enemy inside (not only the first); allies are ignored', () => {
@@ -193,7 +193,7 @@ describe('Aldric (GD §6 fighter)', () => {
       put(h.b, 700);
       h.cast(h.a, 3, AIM_FAR, 'b');
       h.run(15);
-      const raw = 150 + h.a.stats.ad + 0.25 * missing;
+      const raw = 115 + 1.45 * h.a.stats.ad + 0.25 * missing;
       expect(damageTo(h.events, 'b')).toBeCloseTo(mitigate(raw, 50), 5);
       results.push(damageTo(h.events, 'b'));
     }
@@ -214,7 +214,7 @@ describe('Aldric (GD §6 fighter)', () => {
     put(r2.b, 700);
     r2.cast(r2.a, 3, AIM_FAR, 'b');
     r2.run(15);
-    expect(damageTo(r2.events, 'b')).toBeCloseTo(mitigate(250 + r2.a.stats.ad + 100, 50), 5);
+    expect(damageTo(r2.events, 'b')).toBeCloseTo(mitigate(210 + 1.45 * r2.a.stats.ad + 100, 50), 5);
   });
 
   it('3 – untargetable while leaping; invalid/untargetable/stealthed targets give noTarget', () => {

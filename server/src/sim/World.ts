@@ -247,6 +247,8 @@ export class World {
       kills: 0,
       deaths: 0,
       assists: 0,
+      multiKills: 0,
+      lastKillAt: -Infinity,
       damagedBy: new Map(),
       cs: 0,
       items: Array.from({ length: ITEM_SLOTS }, () => ''),

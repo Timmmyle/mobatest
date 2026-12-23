@@ -12,9 +12,12 @@
  *    no valid unit left (dead, stealthed, untargetable, or hidden in a bush: standing in one, not
  *    revealed by attacking within BUSH_ATTACK_REVEAL_MS, and no camp monster in the same bush or within
  *    BUSH_REVEAL_RANGE – monsters never see into bushes – and its last hit on the camp is older than
- *    MONSTER_BUSH_FORGET_MS), resets: every monster walks home
- *    (MONSTER_RETURN_SPEED_MULT faster), invulnerable and ignoring everyone, and is healed to full
- *    on arrival.
+ *    MONSTER_BUSH_FORGET_MS, or beyond the leash from the camp without a hit for MONSTER_FAR_FORGET_MS),
+ *    resets: every monster walks home (MONSTER_RETURN_SPEED_MULT faster), invulnerable and ignoring
+ *    everyone, and is healed to full on arrival;
+ *  - monsters walk around walls (grid paths, bots/pathfind.ts). One that makes no progress for
+ *    MONSTER_STUCK_MS resets its camp when chasing, and is put back on its spot when going home, so
+ *    a monster can never stay wedged (and invulnerable) behind a wall.
  * Rewards (on death): XP + gold of the MonsterDef to the killer (summon → owner).
  * Camp cleared: CampReward 'buff' → timed passive on the killer hero for durationMs (lost on death, TBD);
  * boss (kind 'boss') → BOSS_XP_TEAM to every hero of the killer's team + `announce bossKilled`.
@@ -31,9 +34,19 @@ import {
   type MonsterDef,
   type Vec2,
 } from '@rift/shared';
+import { NavFollower } from '../bots/pathfind';
 import { pushOutOfObstacles } from '../obstacles';
 import { dealDamage } from '../skills/effects';
-import { BASIC_PROJECTILE_RADIUS, CAMP_SPREAD, MONSTER_BUSH_FORGET_MS, MONSTER_PROJECTILE_SPEED, MONSTER_RETURN_SPEED_MULT } from '../tuning';
+import {
+  BASIC_PROJECTILE_RADIUS,
+  CAMP_SPREAD,
+  MONSTER_BUSH_FORGET_MS,
+  MONSTER_FAR_FORGET_MS,
+  MONSTER_PROJECTILE_SPEED,
+  MONSTER_RETURN_SPEED_MULT,
+  MONSTER_STUCK_MIN_MOVE,
+  MONSTER_STUCK_MS,
+} from '../tuning';
 import type { SimCamp, SimHero, SimNpc, SimSummon, SimUnit } from '../types';
 import { canAttack, canChase, canMove, isHero, isTargetableBy, newUnitFields, tauntSourceOf } from '../units';
 import type { World } from '../World';
@@ -109,7 +122,7 @@ function spawnMonster(world: World, camp: SimCamp, m: MonsterDef, at: Vec2): Sim
     attackReadyAt: 0,
     windupEndsAt: 0,
     attackingAt: 0,
-    monster: { campId: camp.id, homeX: at.x, homeY: at.y, homeFacing: facing, xp: m.xp, gold: m.gold, returning: false },
+    monster: { campId: camp.id, homeX: at.x, homeY: at.y, homeFacing: facing, xp: m.xp, gold: m.gold, returning: false, progressAt: 0, progressX: at.x, progressY: at.y },
   };
   world.npcs.set(n.id, n);
   return n;
@@ -160,6 +173,7 @@ export function resetCamp(world: World, camp: SimCamp): void {
     const m = world.npcs.get(id);
     if (!m?.monster) continue;
     m.monster.returning = true;
+    markProgress(world, m);
     m.invulnerable = true;
     m.targetId = '';
     m.windupEndsAt = 0;
@@ -180,6 +194,38 @@ function walk(world: World, u: SimUnit, x: number, y: number, stopAt: number, sp
   u.facing = Math.atan2(dy, dx);
   u.lastMovedAt = world.timeMs;
   return d - step <= stopAt + 1e-6;
+}
+
+/** Path followers of monsters that are walking (created on demand). */
+const followers = new WeakMap<SimNpc, NavFollower>();
+
+/** `walk` around walls: straight when the way is clear, else along a grid path. */
+function walkAround(world: World, m: SimNpc, x: number, y: number, stopAt: number, speed: number): boolean {
+  if (Math.hypot(x - m.x, y - m.y) <= stopAt) return true;
+  let f = followers.get(m);
+  if (!f) followers.set(m, (f = new NavFollower()));
+  const p = f.next(world, m, { x, y });
+  if (p.x === x && p.y === y) return walk(world, m, x, y, stopAt, speed);
+  // the path may end next to the goal (goal hugging a wall): finish in a straight line
+  if (walk(world, m, p.x, p.y, 0.5, speed)) walk(world, m, x, y, stopAt, speed);
+  return Math.hypot(x - m.x, y - m.y) <= stopAt;
+}
+
+function markProgress(world: World, m: SimNpc): void {
+  const info = m.monster!;
+  info.progressAt = world.timeMs;
+  info.progressX = m.x;
+  info.progressY = m.y;
+}
+
+/** Call after a walking step: true when the monster has gone nowhere for MONSTER_STUCK_MS. */
+function isStuck(world: World, m: SimNpc): boolean {
+  const info = m.monster!;
+  if (Math.hypot(m.x - info.progressX, m.y - info.progressY) >= MONSTER_STUCK_MIN_MOVE) {
+    markProgress(world, m);
+    return false;
+  }
+  return world.timeMs - info.progressAt >= MONSTER_STUCK_MS;
 }
 
 function nearestAggro(world: World, camp: SimCamp, m: SimNpc): SimUnit | undefined {
@@ -254,8 +300,13 @@ export function jungleAiSystem(world: World): void {
           camp.aggro.delete(id);
           continue;
         }
+        const sinceHit = world.timeMs - camp.aggro.get(id)!;
+        if (sinceHit > MONSTER_FAR_FORGET_MS && Math.hypot(u.x - camp.x, u.y - camp.y) > JUNGLE_LEASH_RANGE) {
+          camp.aggro.delete(id);
+          continue;
+        }
         watchers ??= campWatchers(world, camp);
-        if (world.timeMs - camp.aggro.get(id)! > MONSTER_BUSH_FORGET_MS && world.vision.hiddenInBushFrom(u, watchers, world.timeMs)) {
+        if (sinceHit > MONSTER_BUSH_FORGET_MS && world.vision.hiddenInBushFrom(u, watchers, world.timeMs)) {
           camp.aggro.delete(id);
         }
       }
@@ -267,7 +318,13 @@ export function jungleAiSystem(world: World): void {
       const info = m?.monster;
       if (!m || !info || m.dead) continue;
       if (info.returning) {
-        if (walk(world, m, info.homeX, info.homeY, 0.5, m.baseStats.moveSpeed * MONSTER_RETURN_SPEED_MULT)) {
+        let home = walkAround(world, m, info.homeX, info.homeY, 0.5, m.baseStats.moveSpeed * MONSTER_RETURN_SPEED_MULT);
+        if (!home && isStuck(world, m)) {
+          m.x = info.homeX;
+          m.y = info.homeY;
+          home = true;
+        }
+        if (home) {
           info.returning = false;
           m.invulnerable = false;
           m.hp = m.stats.maxHp;
@@ -276,15 +333,24 @@ export function jungleAiSystem(world: World): void {
         }
         continue;
       }
-      if (!engaged) continue;
+      if (!engaged) {
+        markProgress(world, m);
+        continue;
+      }
       const taunter = tauntSourceOf(world, m);
       const target = taunter && validAggro(taunter) ? taunter : nearestAggro(world, camp, m);
       if (!target) continue;
       m.targetId = target.id;
       if (edgeDistance(m, target) > m.stats.attackRange) {
         m.windupEndsAt = 0;
-        if (canChase(m)) walk(world, m, target.x, target.y, m.radius + target.radius + m.stats.attackRange - 1, m.stats.moveSpeed);
-      } else monsterAttack(world, m, target);
+        if (canChase(m)) {
+          walkAround(world, m, target.x, target.y, m.radius + target.radius + m.stats.attackRange - 1, m.stats.moveSpeed);
+          if (isStuck(world, m)) leashed = true; // cannot reach anyone: give up instead of standing there
+        } else markProgress(world, m);
+      } else {
+        markProgress(world, m);
+        monsterAttack(world, m, target);
+      }
       if (Math.hypot(m.x - camp.x, m.y - camp.y) > JUNGLE_LEASH_RANGE) leashed = true;
     }
     if (leashed) resetCamp(world, camp);

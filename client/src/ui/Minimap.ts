@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { uiPoint } from '../render/display';
 import type { MapDef, Team } from '@rift/shared';
 import type { Snapshot } from '../net';
 import { TILE_COLORS, TEAM_COLOR } from '../render/colors';
@@ -55,7 +56,8 @@ export class Minimap {
   }
 
   private readonly onMove = (p: Phaser.Input.Pointer): void => {
-    if (p.isDown && p.leftButtonDown() && this.inside(p.x, p.y)) this.click(p, false);
+    const u = uiPoint(p);
+    if (p.isDown && p.leftButtonDown() && this.inside(u.x, u.y)) this.click(p, false);
   };
 
   private inside(px: number, py: number): boolean {
@@ -63,7 +65,7 @@ export class Minimap {
   }
 
   private click(p: Phaser.Input.Pointer, ping: boolean): void {
-    const wp = miniToWorld(this.geom, p.x - this.ox, p.y - this.oy);
+    const wp = miniToWorld(this.geom, uiPoint(p).x - this.ox, uiPoint(p).y - this.oy);
     if (ping) this.pings.push({ x: wp.x, y: wp.y, born: this.scene.time.now });
     this.scene.game.events.emit(HUD_EVENTS.minimapGoto, wp.x, wp.y);
   }

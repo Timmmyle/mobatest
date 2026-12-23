@@ -51,7 +51,7 @@ export const rex: HeroDef = {
           angleDeg: 50,
           filter: { team: 'enemy' },
           fx: 'scatterShot',
-          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [60, 95, 130, 165], adRatio: 0.7 } }],
+          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [40, 75, 110, 140], adRatio: 1 } }],
         },
       ],
     },
@@ -79,7 +79,7 @@ export const rex: HeroDef = {
             radius: 180,
             filter: { team: 'enemy' },
             onHit: [
-              { type: 'damage', damageType: 'physical', amount: { base: [40, 70, 100, 130], adRatio: 0.4 } },
+              { type: 'damage', damageType: 'physical', amount: { base: [30, 55, 85, 115], adRatio: 0.6 } },
               { type: 'status', status: 'knockback', distance: 150, origin: 'center', durationMs: 0, fx: 'knockback' },
             ],
           },

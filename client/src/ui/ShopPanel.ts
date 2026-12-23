@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { viewSize } from '../render/display';
 import { ITEMS, ITEM_SLOTS, getItem, type MapDef } from '@rift/shared';
 import type { GameNet, HeroView } from '../net';
 import { audio } from '../audio';
@@ -13,6 +14,8 @@ const ROW_H = 68;
 const COLS = 2;
 const HEAD_H = 56;
 const INV_H = 130;
+/** Width of one owned-item cell: all ITEM_SLOTS fit inside the panel. */
+const INV_CELL = Math.floor((PW - 28) / ITEM_SLOTS);
 
 interface Row {
   id: string;
@@ -40,7 +43,7 @@ function itemIcon(scene: Phaser.Scene, x: number, y: number, size: number, itemI
 }
 
 /**
- * Shop panel (P): the 12 items with a Buy button each, and the 3 owned slots with Sell. The client only sends
+ * Shop panel (P): all items with a Buy button each, and the ITEM_SLOTS owned slots with Sell. The client only sends
  * `buy` / `sell` and greys out buttons by the same rules as the server (shopLogic.buyBlock); the server decides.
  */
 export class ShopPanel {
@@ -107,11 +110,11 @@ export class ShopPanel {
     c.add(s.add.text(left + 20, invTop + 4, 'Đồ của bạn', { fontFamily: FONT, fontSize: '15px', color: PAL.text }).setOrigin(0, 0.5));
     this.slots = [];
     for (let i = 0; i < ITEM_SLOTS; i++) {
-      const sx = left + 40 + i * 250;
+      const sx = left + 14 + i * INV_CELL + 22;
       const sy = invTop + 52;
-      const ic = itemIcon(s, sx, sy, 48, '');
-      const name = s.add.text(sx + 34, sy - 22, '(trống)', { fontFamily: FONT, fontSize: '12px', color: PAL.dim, wordWrap: { width: 160 } });
-      const btn = makeButton(s, sx + 98, sy + 18, 130, 26, 'Bán', () => this.net.sell(i), { size: 12 });
+      const ic = itemIcon(s, sx, sy, 40, '');
+      const name = s.add.text(sx + 28, sy + 2, '(trống)', { fontFamily: FONT, fontSize: '12px', color: PAL.dim, wordWrap: { width: INV_CELL - 54 } }).setOrigin(0, 0.5);
+      const btn = makeButton(s, sx - 22 + (INV_CELL - 10) / 2, sy + 38, INV_CELL - 10, 26, 'Bán', () => this.net.sell(i), { size: 12 });
       c.add([ic.box, ic.letter, name, ...btn.objs]);
       this.slots.push({ box: ic.box, letter: ic.letter, name, btn, shown: '\u0000' });
     }
@@ -148,8 +151,7 @@ export class ShopPanel {
   /** Re-center and scale the panel to the screen. */
   private layout(): void {
     if (!this.root) return;
-    const w = this.scene.scale.width;
-    const h = this.scene.scale.height;
+    const { width: w, height: h } = viewSize(this.scene);
     const rowsPerCol = Math.ceil(Object.keys(ITEMS).length / COLS);
     const ph = HEAD_H + rowsPerCol * ROW_H + INV_H + 20;
     const k = Math.min(1, (w - 16) / PW, (h - 16) / ph);

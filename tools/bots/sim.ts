@@ -26,6 +26,7 @@
 import { Client, type Room } from '@colyseus/sdk';
 import { C2S, HEROES, MAX_PLAYERS, RIFT_MAP, ROOM_MATCH, S2C, TICK_MS, isWalkableAt, type HeroClass, type HeroDef, type InputMsg } from '@rift/shared';
 import { World } from '../../server/src/sim';
+import { teamPlanners } from '../../server/src/sim/bots/team';
 import { createGameServer } from '../../server/src/app';
 
 function arg(name: string, def: string): string {
@@ -393,6 +394,7 @@ function runServerBots(): void {
   let maxWarm = 0;
   let slow = 0;
   let visionSum = 0;
+  let bigFight = 0;
   const ticks = Math.round((SECONDS * 1000) / TICK_MS);
   for (let t = 0; t < ticks && w.phase === 'playing'; t++) {
     monsterCamp.clear();
@@ -402,6 +404,11 @@ function runServerBots(): void {
     max = Math.max(max, w.lastStepMs);
     if (t >= 100) maxWarm = Math.max(maxWarm, w.lastStepMs);
     if (w.lastStepMs > 5) slow++;
+    // most heroes that traded blows with each other within 3 s, around one hero
+    if (t % 20 === 0) {
+      const hot = [...w.heroes.values()].filter((h) => !h.dead && [...w.heroes.values()].some((o) => w.timeMs - (h.damagedBy.get(o.id) ?? -1e9) <= 3000 || w.timeMs - (o.damagedBy.get(h.id) ?? -1e9) <= 3000));
+      for (const h of hot) bigFight = Math.max(bigFight, hot.filter((o) => Math.hypot(o.x - h.x, o.y - h.y) <= 1000).length);
+    }
     visionSum += w.lastVisionMs;
     for (const e of w.drainEvents()) {
       if (e.type === 'announce' && e.data.kind === 'towerDestroyed') towers.push(`${(w.timeMs / 60000).toFixed(1)}m ${e.data.targetId}`);
@@ -432,6 +439,7 @@ function runServerBots(): void {
   console.log(`[sim] towers destroyed (${towers.length}): ${towers.join(', ') || 'none'}`);
   console.log(`[sim] phase=${w.phase} winner=${w.winner || '-'}`);
   console.log(`[sim] jungle: camps cleared blue=${campsCleared.blue} red=${campsCleared.red} (boss blue=${bossKills.blue} red=${bossKills.red}), monsters killed blue=${monstersKilled.blue} red=${monstersKilled.red}`);
+  for (const p of Object.values(teamPlanners(w))) console.log(`[sim] team calls ${p.team}: ${JSON.stringify(p.stats)} biggest fight=${bigFight}`);
   let stuck = 0;
   let stuckLong = 0;
   for (const b of w.bots.values()) {

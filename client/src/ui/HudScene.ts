@@ -16,11 +16,12 @@ import { ItemBar } from './ItemBar';
 import { ShopPanel } from './ShopPanel';
 import { Scoreboard } from './Scoreboard';
 import { Minimap } from './Minimap';
+import { KillBanner } from './KillBanner';
+import { EndRanking } from './EndRanking';
+import { useUiCamera, viewSize } from '../render/display';
 import { nameIndex } from './scoreboardLogic';
 import { shopFailText, sellValue } from './shopLogic';
 
-const FEED_MAX = 5;
-const FEED_LIFE_MS = 6000;
 const KIND_LABEL: Record<string, string> = {
   minion: 'Lính', monster: 'Quái', boss: 'Boss', herald: 'Sứ giả', tower: 'Trụ', nexus: 'Nhà chính', summon: 'Triệu hồi', hero: 'Tướng',
 };
@@ -29,9 +30,7 @@ function snapshotPhase(): string | undefined {
   return frame.snap?.phase;
 }
 
-interface FeedLine { text: Phaser.GameObjects.Text; born: number }
-
-/** HUD in its own scene (fixed camera): FPS/ping, death screen with respawn countdown, kill feed. */
+/** HUD in its own scene (fixed camera): FPS/ping, death screen with respawn countdown, kill banner, end screen. */
 export class HudScene extends Phaser.Scene {
   private text!: Phaser.GameObjects.Text;
   private net!: GameNet;
@@ -39,7 +38,8 @@ export class HudScene extends Phaser.Scene {
   private deadTitle!: Phaser.GameObjects.Text;
   private deadCount!: Phaser.GameObjects.Text;
   private bar!: SkillBar;
-  private readonly feed: FeedLine[] = [];
+  private kills!: KillBanner;
+  private ranking!: EndRanking;
   private banner!: Phaser.GameObjects.Text;
   private bannerQueue: { text: string; color: string }[] = [];
   private bannerAt = -1e9;
@@ -73,6 +73,9 @@ export class HudScene extends Phaser.Scene {
   create(): void {
     this.net = this.registry.get('net') as GameNet;
     this.map = this.registry.get('map') as MapDef;
+    useUiCamera(this);
+    this.kills = new KillBanner(this);
+    this.ranking = new EndRanking(this);
     const style = { fontFamily: 'monospace', fontSize: '14px', color: '#e5e7eb', stroke: '#000000', strokeThickness: 3 };
     this.text = this.add.text(8, 8, '', style).setScrollFactor(0).setDepth(10);
 
@@ -140,6 +143,8 @@ export class HudScene extends Phaser.Scene {
       this.shop.destroy();
       this.board.destroy();
       this.minimap.destroy();
+      this.kills.destroy();
+      this.ranking.destroy();
       this.game.events.off(HUD_EVENTS.toggleShop, toggleShop);
       this.game.events.off(HUD_EVENTS.closeShop, closeShop);
       this.game.events.off(HUD_EVENTS.scoreboard, onBoard);
@@ -214,21 +219,7 @@ export class HudScene extends Phaser.Scene {
 
   private onDeath(ev: DeathEvent): void {
     if (ev.unitKind !== 'hero') return;
-    const victim = this.labelOf(ev.unitId);
-    const killer = this.labelOf(ev.killerId);
-    const localId = frame.snap?.local?.id;
-    const mine = ev.unitId === localId || ev.killerId === localId;
-    const line = this.add
-      .text(0, 0, `${killer.label}  x  ${victim.label}`, {
-        fontFamily: 'monospace', fontSize: '15px', color: killer.team ? css(TEAM_COLOR[killer.team]) : '#e5e7eb',
-        stroke: '#000000', strokeThickness: 4,
-        backgroundColor: mine ? '#78350f' : undefined,
-        padding: { x: 6, y: 2 },
-      })
-      .setOrigin(1, 0)
-      .setDepth(3);
-    this.feed.push({ text: line, born: this.time.now });
-    while (this.feed.length > FEED_MAX) this.feed.shift()?.text.destroy();
+    this.kills.push(ev, (id) => this.labelOf(id));
   }
 
   /** One banner at a time, 3 s each (fade in/out), center-top of the screen. */
@@ -243,7 +234,7 @@ export class HudScene extends Phaser.Scene {
     }
     const age = now - this.bannerAt;
     const on = age >= 0 && age < BANNER_MS;
-    this.banner.setVisible(on).setPosition(w / 2, h * 0.2);
+    this.banner.setVisible(on).setPosition(w / 2, Math.max(this.kills.bottom + 24, h * 0.2));
     if (on) {
       const a = Math.min(1, age / 250, (BANNER_MS - age) / 400);
       this.banner.setAlpha(Math.max(0, a)).setScale(1 + (1 - Math.min(1, age / 250)) * 0.3);
@@ -272,13 +263,19 @@ export class HudScene extends Phaser.Scene {
   private updateEnd(snap: Snapshot | null, w: number, h: number): void {
     const ended = snap?.phase === 'ended';
     this.endShade.setVisible(ended).setSize(w, h);
-    this.endTitle.setVisible(ended).setPosition(w / 2, h / 2 - 20);
-    this.endSub.setVisible(ended).setPosition(w / 2, h / 2 + 40);
+    // title, subtitle, ranking, button: one block centred on the screen
+    const top = Math.max(8, (h - 150 - EndRanking.height - 80) / 2);
+    this.endTitle.setVisible(ended).setPosition(w / 2, top + 45);
+    this.endSub.setVisible(ended).setPosition(w / 2, top + 110);
     for (const o of [this.endBtn.box, this.endBtn.text]) o.setVisible(ended);
-    if (ended) this.endBtn.setPos(w / 2, h / 2 + 110);
+    if (ended) this.endBtn.setPos(w / 2, top + 150 + EndRanking.height + 48);
     if (ended && this.pause.open) this.pause.destroy();
-    if (!ended || !snap) return;
+    if (!ended || !snap) {
+      this.ranking.hide();
+      return;
+    }
     const myTeam = snap.local?.team ?? this.net.team;
+    this.ranking.show(snap.roster ?? [], myTeam === 'red' ? 'red' : 'blue', w, top + 150);
     const win = snap.winner !== '' && snap.winner === myTeam;
     this.endTitle.setText(win ? 'CHIẾN THẮNG' : 'THẤT BẠI').setColor(win ? '#fde047' : '#fca5a5');
     this.endSub.setText(win ? 'Nhà chính địch đã bị phá hủy' : 'Nhà chính của bạn đã bị phá hủy');
@@ -286,8 +283,7 @@ export class HudScene extends Phaser.Scene {
 
   override update(): void {
     const snap = frame.snap;
-    const w = this.scale.width;
-    const h = this.scale.height;
+    const { width: w, height: h } = viewSize(this);
     const fps = Math.round(this.game.loop.actualFps);
     this.text.setText(`FPS ${fps}  Ping ${Math.round(this.net.pingMs)} ms${audioSettings.data.muted ? '  [Tắt tiếng - M]' : ''}`);
 
@@ -312,20 +308,10 @@ export class HudScene extends Phaser.Scene {
     }
 
     const now = this.time.now;
+    this.kills.update(now, w);
     this.updateBanner(now, w, h);
     this.updateLevelUp(now, w, h, !!local && !dead);
     this.updateEnd(snap, w, h);
-    for (let i = this.feed.length - 1; i >= 0; i--) {
-      const f = this.feed[i]!;
-      if (now - f.born > FEED_LIFE_MS) {
-        f.text.destroy();
-        this.feed.splice(i, 1);
-      }
-    }
-    this.feed.forEach((f, i) => {
-      f.text.setPosition(w - 10, 36 + i * 24);
-      const age = now - f.born;
-      f.text.setAlpha(age > FEED_LIFE_MS - 1000 ? (FEED_LIFE_MS - age) / 1000 : 1);
-    });
+
   }
 }

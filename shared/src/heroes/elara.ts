@@ -37,7 +37,7 @@ export const elara: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'arrowRain',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [60, 100, 140, 180], adRatio: 0.7 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [40, 80, 120, 155], adRatio: 1 } },
             { type: 'status', status: 'slow', power: 0.3, durationMs: 1200 },
           ],
         },
@@ -88,7 +88,7 @@ export const elara: HeroDef = {
           filter: { team: 'enemy' },
           fx: 'sacredArrow',
           onHit: [
-            { type: 'damage', damageType: 'physical', amount: { base: [150, 250], adRatio: 1.0 } },
+            { type: 'damage', damageType: 'physical', amount: { base: [120, 215], adRatio: 1.45 } },
             { type: 'status', status: 'root', durationMs: 1500, fx: 'vines' },
           ],
         },

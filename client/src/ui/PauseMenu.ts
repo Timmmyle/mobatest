@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { viewSize } from '../render/display';
 import { audio } from '../audio';
 import { uiState } from '../input/castSettings';
 import { label, makeButton, makePanel, makeSettingsBlock } from './widgets';
@@ -25,8 +26,7 @@ export class PauseMenu {
     if (this.root) return;
     audio.play('uiClick');
     const s = this.scene;
-    const w = s.scale.width;
-    const h = s.scale.height;
+    const { width: w, height: h } = viewSize(s);
     const cx = w / 2;
     const cy = h / 2;
     const pw = 400;

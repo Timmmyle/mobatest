@@ -52,7 +52,7 @@ export const ion: HeroDef = {
           width: 50,
           filter: { team: 'enemy' },
           fx: 'laserBlade',
-          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [65, 100, 135, 170], adRatio: 0.75 } }],
+          onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [40, 75, 105, 140], adRatio: 1.1 } }],
         },
       ],
     },
@@ -80,7 +80,7 @@ export const ion: HeroDef = {
             {
               filter: { team: 'enemy' },
               onEnter: [
-                { type: 'damage', damageType: 'magic', amount: { base: [40, 70, 100, 130], adRatio: 0.3 } },
+                { type: 'damage', damageType: 'magic', amount: { base: [30, 60, 90, 115], adRatio: 0.45 } },
                 { type: 'status', status: 'root', durationMs: 1000, fx: 'snare' },
               ],
             },

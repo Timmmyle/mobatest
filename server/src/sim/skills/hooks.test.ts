@@ -143,6 +143,9 @@ describe('class traits', () => {
     put(h.b, 450);
     h.w.enqueueAttack('b', { targetId: 'a' });
     h.run(15);
+    // the hit also slows for a moment: wait until it is over, still in combat
+    h.w.enqueueStopAttack('b');
+    h.run(12);
     expect(h.a.stats.moveSpeed).toBe(350);
   });
 
