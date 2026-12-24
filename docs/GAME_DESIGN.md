@@ -183,7 +183,7 @@ Chiêu đánh số **1 / 2 / 3** (3 = ult). Mỗi tướng có nội tại.
 ### Đấu sĩ
 | id | Tên | Nội tại | 1 | 2 | 3 |
 |---|---|---|---|---|---|
-| `aldric` | Aldric – Hiệp sĩ thánh (light) | Đòn thứ 3 +50% sát thương | Chém vòng cung (nón 100°, 250px) | Lướt 300px + khiên nhỏ | Phán xét: nhảy lên mục tiêu, sát thương + 25% máu đã mất của mục tiêu |
+| `aldric` | Aldric – Hiệp sĩ thánh (light) | Đòn thứ 3 +50% sát thương | Chém vòng cung (nón 100°, 250px) | Chĩa kiếm lướt 300px, gây sát thương mọi địch trên đường (rộng 90px) + khiên nhỏ | Phán xét: nhảy lên mục tiêu, sát thương + 25% máu đã mất của mục tiêu |
 | `ragna` | Ragna – Thợ săn bộ lạc (wild) | Trúng cùng mục tiêu liên tiếp +8% sát thương/lần (tối đa 5) | Đâm giáo thẳng 450px | Xoay giáo, làm chậm 30% r=250 | Phóng lao 900px rồi lao tới chỗ giáo cắm |
 | `kharzul` | Kharzul – Kiếm quỷ (abyss) | Càng ít máu đánh càng nhanh (tối đa +60% tốc đánh) | Chém hút máu 40% | Gầm: hồi máu theo số địch trong r=350 | Bất tử 3s (máu không xuống dưới 1) |
 
@@ -205,8 +205,8 @@ Chiêu đánh số **1 / 2 / 3** (3 = ult). Mỗi tướng có nội tại.
 | id | Tên | Nội tại | 1 | 2 | 3 |
 |---|---|---|---|---|---|
 | `elara` | Elara – Cung thủ elf (wild) | Trong rừng +15% tốc chạy | Mưa tên r=220 | Nhảy lùi 350px + 25% tốc chạy 2s | Tên rừng thiêng: bay 2500px, trói mục tiêu đầu tiên 1.5s |
-| `rex` | Rex – Lính đánh thuê (machine) | Mỗi 5 phát → phát sau bắn chùm | Bắn chùm hình nón 450px | Lựu đạn đẩy lùi r=180 | Súng máy: đứng yên xả 3s (×4 tốc đánh, −40% sát thương mỗi viên) |
-| `lumen` | Lumen – Xạ thủ thánh quang (light) | Đánh thường hồi 2% máu cho đồng minh gần nhất (r=500) | Tia sáng xuyên 900px | Ấn thánh: +30% tốc đánh bản thân & đồng minh r=500, 4s | Phán quyết: tụ 1.5s, tia sáng 4000px |
+| `rex` | Rex – Lính đánh thuê (machine) | Mỗi 5 phát → phát sau bắn chùm | Bắn chùm hình nón 450px | Lựu đạn đẩy lùi r=180 | Đạn siêu thanh: đứng yên ngắm 1s rồi bắn một viên xuyên tường, xuyên mọi địch, bay hết bản đồ |
+| `lumen` | Lumen – Xạ thủ thánh quang (light) | Tầm đánh thường 480 (xạ thủ khác 550). Đánh thường hồi 2% máu cho đồng minh gần nhất (r=500) | Tia sáng xuyên 900px | Ấn thánh: +30% tốc đánh bản thân & đồng minh r=500, 4s | Phán quyết: tụ 1.5s, tia sáng 4000px |
 
 Nguyên tắc cân bằng: mỗi hệ có 1 tướng dễ chơi, 1 tướng chuyên biệt, 1 tướng khó nhưng thưởng lớn.
 Số liệu sát thương/hồi chiêu chi tiết nằm trong `shared/src/heroes/*.ts` (agent nội dung điền).
@@ -214,6 +214,8 @@ Số liệu sát thương/hồi chiêu chi tiết nằm trong `shared/src/heroes
 **Đồ phải ảnh hưởng rõ lên chiêu**: chiêu 1 có hệ số khoảng 75–115% AD hoặc 100–105% AP, ult đánh một lần khoảng 75–175%; chiêu sát thương theo nhịp thì cộng tổng các nhịp. Khi tăng hệ số AD thì hạ sát thương gốc tương ứng, để tướng chưa có đồ giữ nguyên sức mạnh. 12 tướng ăn AD, 3 pháp sư ăn AP.
 
 ## 7. Online
+
+**Huấn luyện (1 đấu 1):** một mình trên bản đồ thường với một tướng địch để thử tướng. Mua đồ miễn phí ở mọi nơi, chọn cấp 1–10 cho cả hai, đổi tướng địch, cho địch đứng yên hoặc đánh như bot, bật/tắt lính.
 
 - Server có thẩm quyền: Node.js + Colyseus, tick **20 Hz** (50ms).
 - Client gửi input, server tính, gửi state. Client nội suy thực thể khác (trễ 100ms), đoán trước di chuyển của chính mình và đối chiếu lại.

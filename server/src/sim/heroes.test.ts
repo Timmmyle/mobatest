@@ -47,6 +47,25 @@ describe('Aldric', () => {
     expect(hits[1]).toBeCloseTo(hits[0]!);
   });
 
+  it('2 – hits every enemy on the dash path once, not those beside it', () => {
+    const h = harness(aldric);
+    const c = h.w.addHero({ id: 'c', team: 'red', heroClass: 'fighter' });
+    const d = h.w.addHero({ id: 'd', team: 'red', heroClass: 'fighter' });
+    put(h.b, 520);
+    put(c, 640, ROW_Y + 30);
+    put(d, 580, ROW_Y + 130);
+    h.cast(h.a, 2, R);
+    h.run(10);
+    const dash = actionsOf(aldric, 2)[0]!;
+    if (dash.kind !== 'dash') throw new Error('expected dash');
+    const dmg = firstDamage(dash.onHitAlongPath);
+    const raw = scalarAt(dmg.amount.base!, 1) + scalarAt(dmg.amount.adRatio!, 1) * h.a.stats.ad;
+    expect(damageTo(h.events, 'b')).toBeCloseTo(mitigate(raw, h.b.stats.armor));
+    expect(damageTo(h.events, 'c')).toBeGreaterThan(0);
+    expect(damageTo(h.events, 'd')).toBe(0);
+    expect(h.a.x).toBeCloseTo(700, 0); // enemies do not stop the dash
+  });
+
   it('2 – dashes 300 px toward the cursor, then gets a shield', () => {
     const h = harness(aldric);
     put(h.b, 700, ROW_Y + 200);

@@ -20,6 +20,11 @@ describe('buyBlock', () => {
     expect(buyBlock('kiem_han_thach', { ...ok, gold: ITEMS.kiem_han_thach!.cost - 1 })).toBe('gold');
     expect(buyBlock('kiem_han_thach', { ...ok, gold: ITEMS.kiem_han_thach!.cost })).toBeNull();
   });
+  it('practice room: no zone and no price, the slot rules stay', () => {
+    const free = { ...ok, gold: 0, inShop: false, free: true };
+    expect(buyBlock('kiem_han_thach', free)).toBeNull();
+    expect(buyBlock('kiem_han_thach', { ...free, items: empty().map((_, i) => 'x' + i) })).toBe('slots');
+  });
   it('refuses when all ITEM_SLOTS slots are full', () => {
     expect(buyBlock('kiem_han_thach', { ...ok, items: empty().map((_, i) => 'x' + i) })).toBe('slots');
     expect(buyBlock('kiem_han_thach', { ...ok, items: empty().map((_, i) => (i === 0 ? '' : 'x' + i)) })).toBeNull();

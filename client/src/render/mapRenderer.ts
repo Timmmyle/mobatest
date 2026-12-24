@@ -2,17 +2,14 @@ import Phaser from 'phaser';
 import type { MapDef } from '@rift/shared';
 import { TILE_COLORS } from './colors';
 import { DEPTH_FLOOR, tallDepth } from './depth';
+import { envImage, envScale, envTexture } from './envArt';
+import { ENV_SCALE } from './envFiles';
+import { bordersOf, findTrees, hash, inBase, tileAt } from './mapTiles';
 
-/** Canvas px per tile (16x16 art), shown x3 -> 1 tile = 48 world px. */
-const PX = 16;
+/** Art px per tile, shown x1.5 -> 1 tile = 48 world px. */
+const PX = 32;
 /** Wall height in tiles. */
 const WALL_H = 1;
-
-function hash(c: number, r: number, k: number): number {
-  let h = (c * 374761393 + r * 668265263 + k * 2147483647) >>> 0;
-  h = ((h ^ (h >>> 13)) * 1274126177) >>> 0;
-  return (h ^ (h >>> 16)) >>> 0;
-}
 
 export interface Rect { x0: number; y0: number; x1: number; y1: number; footY: number }
 
@@ -56,215 +53,324 @@ export class MapView {
   }
 }
 
-const tileAt = (map: MapDef, c: number, r: number): string => map.tiles[r]?.[c] ?? '#';
+type Ctx = CanvasRenderingContext2D;
+type Pics = (file: string) => HTMLImageElement | HTMLCanvasElement | null;
 
-/** River tile: deep centre, lighter shallows, foam on the banks and diagonal ripples so it reads as flowing water. */
-function drawRiver(ctx: CanvasRenderingContext2D, map: MapDef, c: number, r: number, x: number, y: number): void {
-  const w = (dc: number, dr: number): boolean => tileAt(map, c + dc, r + dr) === '~';
-  const n = w(0, -1);
-  const s = w(0, 1);
-  const e = w(1, 0);
-  const wst = w(-1, 0);
-  const deep = n && s && e && wst && w(-1, -1) && w(1, -1) && w(-1, 1) && w(1, 1);
-  if (deep) {
-    ctx.fillStyle = 'rgba(10,30,80,0.28)';
-    ctx.fillRect(x, y, PX, PX);
-  }
-  // Flow ripples: short dashes slanted down-right (river runs top-left -> bottom-right).
-  const h = hash(c, r, 3);
-  ctx.fillStyle = 'rgba(255,255,255,0.28)';
-  const ry = y + 3 + (h % 9);
-  const rx = x + ((h >>> 5) % 8);
-  ctx.fillRect(rx, ry, 4, 1);
-  ctx.fillRect(rx + 4, ry + 1, 3, 1);
-  ctx.fillStyle = 'rgba(190,225,255,0.18)';
-  ctx.fillRect(x + ((h >>> 9) % 10), y + ((h >>> 13) % 12), 3, 1);
-  // Bank foam / wet sand strip on every side that borders land (not wall: the wall shadow handles that).
-  const bank = (dc: number, dr: number): boolean => {
-    const t = tileAt(map, c + dc, r + dr);
-    return t !== '~' && t !== '#';
+function makeCanvas(w: number, h: number): Ctx {
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Cannot create map canvas');
+  ctx.imageSmoothingEnabled = false;
+  return ctx;
+}
+
+/** Edge picture whose grass is replaced by the given ground, with a dark rim where that ground ends. */
+function refill(bank: HTMLImageElement, ground: HTMLImageElement, rim: number): HTMLCanvasElement {
+  const a = makeCanvas(PX, PX);
+  a.drawImage(bank, 0, 0);
+  const b = makeCanvas(PX, PX);
+  b.drawImage(ground, 0, 0);
+  const da = a.getImageData(0, 0, PX, PX);
+  const db = b.getImageData(0, 0, PX, PX).data;
+  const d = da.data;
+  const green: boolean[] = [];
+  for (let i = 0; i < d.length; i += 4) green.push(d[i + 3]! > 0 && d[i + 1]! > d[i]! && d[i + 1]! > d[i + 2]!);
+  green.forEach((g, n) => {
+    if (!g) return;
+    const x = n % PX;
+    const last = (x > 0 && !green[n - 1]) || (x < PX - 1 && !green[n + 1]) || (n >= PX && !green[n - PX]) || (n + PX < green.length && !green[n + PX]);
+    for (let k = 0; k < 3; k++) d[n * 4 + k] = last ? (rim >> (16 - k * 8)) & 255 : db[n * 4 + k]!;
+  });
+  a.putImageData(da, 0, 0);
+  return a.canvas;
+}
+
+function pictures(scene: Phaser.Scene): Pics {
+  const banks = new Map<string, HTMLCanvasElement | null>();
+  return (file) => {
+    const lane = file.startsWith('lane:');
+    if (!lane && !/^(path|water)_(edge|corner|diag)_/.test(file)) return envImage(scene, file);
+    if (!banks.has(file)) {
+      const bank = envImage(scene, lane ? file.slice(5) : file);
+      const ground = envImage(scene, lane ? 'path_1' : 'grass_1');
+      banks.set(file, bank && ground ? refill(bank, ground, lane ? 0x8a744f : 0x35532b) : null);
+    }
+    return banks.get(file) ?? null;
   };
-  ctx.fillStyle = 'rgba(235,248,255,0.7)';
-  if (bank(0, -1)) ctx.fillRect(x, y, PX, 2);
-  if (bank(0, 1)) ctx.fillRect(x, y + PX - 2, PX, 2);
-  if (bank(-1, 0)) ctx.fillRect(x, y, 2, PX);
-  if (bank(1, 0)) ctx.fillRect(x + PX - 2, y, 2, PX);
-  ctx.fillStyle = 'rgba(30,60,110,0.35)';
-  if (bank(0, 1)) ctx.fillRect(x, y + PX - 4, PX, 2);
-  if (bank(1, 0)) ctx.fillRect(x + PX - 4, y, 2, PX);
 }
 
-/** Lane tile: flagstone paving (mortar grid, offset every other row) with darker edges against the jungle. */
-function drawLane(ctx: CanvasRenderingContext2D, map: MapDef, c: number, r: number, x: number, y: number): void {
-  ctx.fillStyle = 'rgba(70,52,28,0.22)';
-  ctx.fillRect(x, y + 7, PX, 1);
-  ctx.fillRect(x, y + 15, PX, 1);
-  const off = (r & 1) * 8;
-  ctx.fillRect(x + off + 3, y, 1, 7);
-  ctx.fillRect(x + ((off + 8) & 15) + 3, y + 8, 1, 7);
-  ctx.fillStyle = 'rgba(255,240,200,0.10)';
-  ctx.fillRect(x + off + 4, y + 1, 5, 1);
-  const grass = (dc: number, dr: number): boolean => tileAt(map, c + dc, r + dr) === ',';
-  ctx.fillStyle = 'rgba(40,70,30,0.35)';
-  if (grass(0, -1)) ctx.fillRect(x, y, PX, 2);
-  if (grass(0, 1)) ctx.fillRect(x, y + PX - 2, PX, 2);
-  if (grass(-1, 0)) ctx.fillRect(x, y, 2, PX);
-  if (grass(1, 0)) ctx.fillRect(x + PX - 2, y, 2, PX);
+/** Variant 1..n of a tile, the first ones more often than the last (detailed) one. */
+const variant = (c: number, r: number, n: number, k: number): number => {
+  const h = hash(c, r, k) % 100;
+  return h < 12 ? n : 1 + (h % (n - 1));
+};
+
+/** Small flat things on the ground, in art px from the top-left of the tile. */
+function drawLitter(put: (file: string, x: number, y: number) => void, map: MapDef, c: number, r: number, x: number, y: number): void {
+  const ch = tileAt(map, c, r);
+  const h = hash(c, r, 90);
+  const ox = x + 2 + ((h >>> 8) % 14);
+  const oy = y + 4 + ((h >>> 14) % 14);
+  const roll = h % 100;
+  if (ch === ',') {
+    const file = roll < 9 ? 'tuft_1' : roll < 18 ? 'tuft_2' : roll < 22 ? 'flower_white' : roll < 25 ? 'flower_yellow' : roll < 27 ? 'mushroom' : roll < 30 ? 'stone_1' : roll < 32 ? 'stone_2' : '';
+    if (file) put(file, ox, oy);
+  } else if (ch === '~' && roll < 4) {
+    let open = true;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) open = open && tileAt(map, c + dx, r + dy) === '~';
+    if (open) put('lily', ox, oy);
+  }
 }
 
-function drawGround(ctx: CanvasRenderingContext2D, map: MapDef): void {
-  const wall = (c: number, r: number) => (map.tiles[r]?.[c] ?? '#') === '#';
+function drawGround(ctx: Ctx, map: MapDef, pic: Pics): void {
+  const wall = (c: number, r: number): boolean => tileAt(map, c, r) === '#';
+  const put = (file: string, x: number, y: number): void => {
+    const img = pic(file);
+    if (img) ctx.drawImage(img, x, y);
+  };
+  const grassy = (c: number, r: number): boolean => ',"'.includes(tileAt(map, c, r));
+  const dry = (c: number, r: number): boolean => ',".'.includes(tileAt(map, c, r));
   for (let r = 0; r < map.rows; r++) {
-    const row = map.tiles[r] ?? '';
     for (let c = 0; c < map.cols; c++) {
-      const ch = row[c] ?? '#';
-      const colors = TILE_COLORS[ch] ?? TILE_COLORS['#']!;
       const x = c * PX;
       const y = r * PX;
-      ctx.fillStyle = colors[(r + c) & 1]!;
+      let ch = tileAt(map, c, r);
+      // Under a wall the floor in front of it shows through where a corner has broken off.
+      if (ch === '#') ch = tileAt(map, c, r + 1) === '.' ? '.' : ',';
+      ctx.fillStyle = TILE_COLORS[ch] ?? TILE_COLORS['#']!;
       ctx.fillRect(x, y, PX, PX);
-      if (ch === '#') continue;
-      // Speckles: deterministic pixel noise so the floor is not a flat checker.
-      const n = ch === '.' ? 5 : 4;
-      for (let i = 0; i < n; i++) {
-        const h = hash(c, r, i);
-        ctx.fillStyle = h & 0x10000 ? 'rgba(0,0,0,0.12)' : 'rgba(255,255,255,0.10)';
-        ctx.fillRect(x + (h % 15), y + ((h >>> 8) % 15), 1 + (h & 1), 1);
-      }
       if (ch === '.') {
-        drawLane(ctx, map, c, r, x, y);
-      } else if (ch === ',') {
-        for (let i = 0; i < 2; i++) {
-          const h = hash(c, r, 9 + i);
-          const tx = x + 2 + (h % 12);
-          const ty = y + 3 + ((h >>> 6) % 10);
-          ctx.fillStyle = '#2f6a2d';
-          ctx.fillRect(tx, ty, 1, 2);
-          ctx.fillRect(tx + 2, ty + 1, 1, 1);
-        }
+        put(inBase(map, c, r) ? `base_${variant(c, r, 2, 1)}` : `path_${variant(c, r, 4, 1)}`, x, y);
+        if (wall(c, r)) continue;
+        const b = bordersOf(c, r, grassy);
+        for (const s of b.edges) put(`path_edge_${s}`, x, y);
+        for (const s of b.diags) put(`path_diag_${s}`, x, y);
+        for (const s of b.corners) put(`path_corner_${s}`, x, y);
       } else if (ch === '~') {
-        drawRiver(ctx, map, c, r, x, y);
-      } else if (ch === '"') {
-        ctx.fillStyle = '#17491f';
-        ctx.fillRect(x, y, PX, PX);
-        ctx.fillStyle = '#2d7a37';
-        for (let i = 0; i < 4; i++) {
-          const h = hash(c, r, 20 + i);
-          ctx.fillRect(x + (h % 13), y + ((h >>> 7) % 13), 3, 2);
-        }
+        put(`water_${variant(c, r, 3, 2)}`, x, y);
+        const b = bordersOf(c, r, dry);
+        const lane = (dc: number, dr: number): string => (tileAt(map, c + dc, r + dr) === '.' ? 'lane:' : '');
+        const dx = (s: string): number => (s.includes('w') ? -1 : s.includes('e') ? 1 : 0);
+        const dy = (s: string): number => (s.includes('n') ? -1 : s.includes('s') ? 1 : 0);
+        for (const s of b.edges) put(`${lane(dx(s), dy(s))}water_edge_${s}`, x, y);
+        for (const s of b.diags) put(`${lane(dx(s), 0) && lane(0, dy(s))}water_diag_${s}`, x, y);
+        for (const s of b.corners) put(`${lane(dx(s), dy(s))}water_corner_${s}`, x, y);
+      } else {
+        put(ch === '"' ? 'bush_floor' : `grass_${variant(c, r, 4, 3)}`, x, y);
       }
+      drawLitter(put, map, c, r, x, y);
       // Wall shadow cast onto the floor right south of the wall.
-      if (wall(c, r - 1)) {
+      if (wall(c, r - 1) && !wall(c, r)) {
         ctx.fillStyle = 'rgba(0,0,0,0.30)';
-        ctx.fillRect(x, y, PX, 5);
+        ctx.fillRect(x, y, PX, 7);
         ctx.fillStyle = 'rgba(0,0,0,0.14)';
-        ctx.fillRect(x, y + 5, PX, 3);
+        ctx.fillRect(x, y + 7, PX, 5);
       }
     }
   }
-  // Fountain pad (team tinted) so bases read differently from lanes.
   for (const team of ['blue', 'red'] as const) {
     const f = map.bases[team].fountain;
-    ctx.fillStyle = team === 'blue' ? 'rgba(59,130,246,0.28)' : 'rgba(239,68,68,0.28)';
-    const cx = (f.x / map.tileSize) * PX;
-    const cy = (f.y / map.tileSize) * PX;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 4 * PX, 4 * PX, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  // Keep walls out of the pad tint.
-  ctx.fillStyle = TILE_COLORS['#']![0];
-  for (let r = 0; r < map.rows; r++) {
-    for (let c = 0; c < map.cols; c++) if (wall(c, r)) ctx.fillRect(c * PX, r * PX, PX, PX);
+    put(`fountain_${team}`, Math.round((f.x / map.tileSize) * PX) - 96, Math.round((f.y / map.tileSize) * PX) - 96);
   }
 }
 
-/** Draws wall top, wall face and bush clumps of one tile row into the row canvas (2 tiles tall). */
-function drawRow(ctx: CanvasRenderingContext2D, map: MapDef, r: number): boolean {
-  const wall = (c: number, rr: number) => (map.tiles[rr]?.[c] ?? '#') === '#';
-  const row = map.tiles[r] ?? '';
-  let any = false;
-  for (let c = 0; c < map.cols; c++) {
-    const ch = row[c] ?? '#';
-    const x = c * PX;
-    if (ch === '#') {
-      any = true;
-      // Raised top face (screen tile r-1).
-      ctx.fillStyle = (r + c) & 1 ? '#565667' : '#4e4e5f';
-      ctx.fillRect(x, 0, PX, PX);
-      ctx.fillStyle = 'rgba(0,0,0,0.16)';
-      for (let i = 0; i < 3; i++) {
-        const h = hash(c, r, 40 + i);
-        ctx.fillRect(x + (h % 12), (h >>> 8) % 14, 3, 1);
-      }
-      if (!wall(c, r - 1)) {
-        ctx.fillStyle = '#8b8ba3';
-        ctx.fillRect(x, 0, PX, 1);
-      }
-      if (!wall(c - 1, r)) { ctx.fillStyle = '#74748c'; ctx.fillRect(x, 0, 1, PX); }
-      if (!wall(c + 1, r)) { ctx.fillStyle = '#3c3c4a'; ctx.fillRect(x + PX - 1, 0, 1, PX); }
-      // Front face (screen tile r) when the tile south is walkable.
-      if (!wall(c, r + 1)) {
-        ctx.fillStyle = '#2d2d3a';
-        ctx.fillRect(x, PX, PX, PX * WALL_H);
-        ctx.fillStyle = '#242430';
-        for (let k = 0; k < 4; k++) ctx.fillRect(x, PX + k * 4 + 3, PX, 1);
-        ctx.fillStyle = '#34344a';
-        for (let k = 0; k < 4; k++) {
-          const off = (k + c) & 1 ? 0 : 8;
-          ctx.fillRect(x + off + 4, PX + k * 4, 1, 3);
-        }
-        ctx.fillStyle = 'rgba(0,0,0,0.22)';
-        ctx.fillRect(x, PX + PX - 4, PX, 4);
-        ctx.fillStyle = '#6b6b82';
-        ctx.fillRect(x, PX, PX, 1);
-      }
-    } else if (ch === '"') {
-      any = true;
-      // Leaf clumps rising a little above the floor along the tile's south edge.
-      ctx.fillStyle = '#2f8a3a';
-      for (let i = 0; i < 3; i++) {
-        const h = hash(c, r, 60 + i);
-        const bx = x + 1 + i * 5 + (h & 1);
-        ctx.fillRect(bx, PX * 2 - 6 - (h >>> 4) % 3, 4, 6);
-        ctx.fillStyle = '#44b050';
-        ctx.fillRect(bx + 1, PX * 2 - 6 - (h >>> 4) % 3, 2, 1);
-        ctx.fillStyle = '#2f8a3a';
-      }
+/** Breaks a stepped piece off a wall corner at (x, y); sx, sy point into the wall. */
+function breakOff(ctx: Ctx, x: number, y: number, sx: 1 | -1, sy: 1 | -1, size = 1): void {
+  const box = (i: number, j: number, w: number, h: number): [number, number, number, number] => [sx > 0 ? x + i : x - i - w, sy > 0 ? y + j : y - j - h, w, h];
+  [13, 10, 9, 5, 3].forEach((len, row) => {
+    const w = Math.max(2, Math.round(len * size));
+    const h = size < 1 ? 1 : 2;
+    ctx.fillStyle = '#1F1A17';
+    ctx.fillRect(...box(0, row * h, w + 1, h + 1));
+  });
+  [13, 10, 9, 5, 3].forEach((len, row) => {
+    const h = size < 1 ? 1 : 2;
+    ctx.clearRect(...box(0, row * h, Math.max(2, Math.round(len * size)), h));
+  });
+}
+
+/** Draws the cliffs and bush clumps of one tile row into the row canvas (2 tiles tall: raised top, front face). */
+function drawRow(ctx: Ctx, map: MapDef, r: number, pic: Pics): void {
+  const wall = (c: number, rr: number): boolean => tileAt(map, c, rr) === '#';
+  const put = (file: string, x: number, y: number): void => {
+    const img = pic(file);
+    if (img) ctx.drawImage(img, x, y);
+  };
+  // Hedges: three layers per tile, the further back the higher. Only the front of a hedge steps down.
+  for (let layer = 2; layer >= 0; layer--) {
+    for (let c = 0; c < map.cols; c++) {
+      if (tileAt(map, c, r) !== '"') continue;
+      const h = hash(c, r, 60 + layer);
+      if (tileAt(map, c, r + 1) !== '"') put(`bush_${layer + 1}`, c * PX - 11 + (h % 7), PX * 2 - 44 - layer * 11 + (layer === 2 ? 2 : 0));
+      // Deeper inside: two looser rows of mixed clumps, or it would look like fish scales.
+      else if (layer > 0) put(`bush_${2 + ((h >>> 4) % 2)}`, c * PX - 14 + (h % 13), PX * 2 - 26 - layer * 16 + ((h >>> 8) % 5));
     }
   }
-  return any;
+  for (let c = 0; c < map.cols; c++) {
+    if (!wall(c, r)) continue;
+    const x = c * PX;
+    const n = !wall(c, r - 1);
+    const s = r === map.rows - 1 || !wall(c, r + 1);
+    const w = !wall(c - 1, r);
+    const e = !wall(c + 1, r);
+    ctx.clearRect(x, 0, PX, PX * 2);
+    const worn = hash(c, r, 43) % 100;
+    put(`top_${worn < 8 ? 4 : worn < 13 ? 5 : 1 + (hash(c, r, 40) % 3)}`, x, 0);
+    if (s) put(`face_${worn > 88 ? 4 : worn > 80 ? 5 : 1 + (hash(c, r, 41) % 3)}`, x, PX * WALL_H);
+    if (n) put('edge_n', x, 0);
+    if (s) put('edge_s', x, 0);
+    // The side rims run down the front too.
+    for (const y of s ? [0, PX * WALL_H] : [0]) {
+      if (w) put('edge_w', x, y);
+      if (e) put('edge_e', x, y);
+    }
+    const chance = (k: number): boolean => hash(c, r, k) % 100 < 38;
+    if (n && w && chance(44)) breakOff(ctx, x, 0, 1, 1);
+    if (n && e && chance(45)) breakOff(ctx, x + PX, 0, -1, 1);
+    if (n && !w && !e && hash(c, r, 48) % 100 < 14) {
+      breakOff(ctx, x + 14, 0, 1, 1, 0.6);
+      breakOff(ctx, x + 14, 0, -1, 1, 0.6);
+    }
+    if (s && w && chance(46)) {
+      breakOff(ctx, x, PX * 2, 1, -1);
+      put('rubble', x, PX * 2 - 10);
+    }
+    if (s && e && chance(47)) {
+      breakOff(ctx, x + PX, PX * 2, -1, -1);
+      put('rubble', x + PX - 16, PX * 2 - 10);
+    }
+    // A little life on the wide tops.
+    if (!n && !s && !w && !e) {
+      const h = hash(c, r, 42);
+      const file = h % 100 < 14 ? 'tuft_1' : h % 100 < 26 ? 'tuft_2' : h % 100 < 32 ? 'mushroom' : '';
+      if (file) put(file, x + 4 + ((h >>> 8) % 14), 6 + ((h >>> 14) % 12));
+    }
+  }
 }
 
-/** Draws the ground layer and the per-row tall layer (walls, bushes). Returns map queries. */
+/** Every different 32x32 picture of the map once, enlarged x3 in one texture, with its border repeated around it. */
+class TileAtlas {
+  static readonly SIZE = PX * 3;
+  static readonly PAD = 2;
+  private static readonly STEP = PX * 3 + 4;
+  private static readonly COLS = 40;
+  private readonly ids = new Map<string, number>();
+  private readonly cells: ImageData[] = [];
+
+  /** Cut a canvas into cells; returns their ids by row (-1 = empty). */
+  cut(ctx: Ctx, cols: number, rows: number): number[][] {
+    const out: number[][] = [];
+    for (let r = 0; r < rows; r++) {
+      const strip = ctx.getImageData(0, r * PX, cols * PX, PX);
+      const px = new Uint32Array(strip.data.buffer);
+      const line: number[] = [];
+      for (let c = 0; c < cols; c++) {
+        let h1 = 2166136261;
+        let h2 = 5381;
+        let any = 0;
+        for (let y = 0; y < PX; y++) {
+          for (let i = y * cols * PX + c * PX, end = i + PX; i < end; i++) {
+            const v = px[i]!;
+            any |= v;
+            h1 = Math.imul(h1 ^ v, 16777619);
+            h2 = (Math.imul(h2, 33) + v) | 0;
+          }
+        }
+        if (!any) {
+          line.push(-1);
+          continue;
+        }
+        const key = `${h1}/${h2}`;
+        let id = this.ids.get(key);
+        if (id === undefined) {
+          id = this.cells.length;
+          this.ids.set(key, id);
+          this.cells.push(ctx.getImageData(c * PX, r * PX, PX, PX));
+        }
+        line.push(id);
+      }
+      out.push(line);
+    }
+    return out;
+  }
+
+  bake(scene: Phaser.Scene, key: string): void {
+    const { SIZE, PAD, STEP, COLS } = TileAtlas;
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const tex = scene.textures.createCanvas(key, COLS * STEP, Math.max(1, Math.ceil(this.cells.length / COLS)) * STEP);
+    if (!tex) throw new Error('Cannot create map texture');
+    const ctx = tex.getContext();
+    ctx.imageSmoothingEnabled = false;
+    const cell = makeCanvas(PX, PX);
+    this.cells.forEach((data, i) => {
+      cell.putImageData(data, 0, 0);
+      const x = (i % COLS) * STEP;
+      const y = Math.floor(i / COLS) * STEP;
+      ctx.drawImage(cell.canvas, x, y, STEP, STEP);
+      ctx.clearRect(x + PAD, y + PAD, SIZE, SIZE);
+      ctx.drawImage(cell.canvas, x + PAD, y + PAD, SIZE, SIZE);
+    });
+    tex.refresh();
+    tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
+  }
+
+  layer(scene: Phaser.Scene, key: string, data: number[][], y: number, depth: number, scale: number): void {
+    const { SIZE, PAD } = TileAtlas;
+    const tm = scene.make.tilemap({ data, tileWidth: SIZE, tileHeight: SIZE });
+    const set = tm.addTilesetImage(key, key, SIZE, SIZE, PAD, PAD * 2);
+    if (set) tm.createLayer(0, set, 0, y)?.setScale(scale).setDepth(depth);
+  }
+}
+
+/** Draws the ground layer and the per-row tall layer (cliffs, bushes, trees). Returns map queries. */
 export function drawMap(scene: Phaser.Scene, map: MapDef): MapView {
-  const view = new MapView(map);
-  const scale = map.tileSize / PX;
+  const ts = map.tileSize;
+  const pic = pictures(scene);
+  const atlas = new TileAtlas();
+
+  const ground = makeCanvas(map.cols * PX, map.rows * PX);
+  drawGround(ground, map, pic);
+  const floor = atlas.cut(ground, map.cols, map.rows);
+  const strip = makeCanvas(map.cols * PX, PX * 2);
+  const rows: number[][][] = [];
+  for (let r = 0; r < map.rows; r++) {
+    strip.clearRect(0, 0, map.cols * PX, PX * 2);
+    drawRow(strip, map, r, pic);
+    rows.push(atlas.cut(strip, map.cols, 2));
+  }
 
   const key = `map-${map.id}`;
-  if (scene.textures.exists(key)) scene.textures.remove(key);
-  const tex = scene.textures.createCanvas(key, map.cols * PX, map.rows * PX);
-  if (!tex) throw new Error('Cannot create map canvas');
-  drawGround(tex.getContext(), map);
-  tex.refresh();
-  scene.add.image(0, 0, key).setOrigin(0, 0).setDepth(DEPTH_FLOOR).setScale(scale);
+  atlas.bake(scene, key);
+  const scale = ts / TileAtlas.SIZE;
+  atlas.layer(scene, key, floor, 0, DEPTH_FLOOR, scale);
+  rows.forEach((data, r) => {
+    // A row covers screen tiles r-1 (raised top) and r (face); foot = bottom of tile r.
+    if (data.some((line) => line.some((id) => id >= 0))) atlas.layer(scene, key, data, (r - WALL_H) * ts, tallDepth((r + 1) * ts) - 0.01, scale);
+  });
 
-  for (let r = 0; r < map.rows; r++) {
-    const rk = `map-${map.id}-row${r}`;
-    if (scene.textures.exists(rk)) scene.textures.remove(rk);
-    const rt = scene.textures.createCanvas(rk, map.cols * PX, PX * 2);
-    if (!rt) continue;
-    if (!drawRow(rt.getContext(), map, r)) {
-      rt.destroy();
-      continue;
-    }
-    rt.refresh();
-    // Row image covers screen tiles r-1 (raised top) and r (face); foot = bottom of tile r.
-    scene.add
-      .image(0, (r - WALL_H) * map.tileSize, rk)
-      .setOrigin(0, 0)
-      .setScale(scale)
-      .setDepth(tallDepth((r + 1) * map.tileSize) - 0.01);
+  const stand = (file: string, x: number, footY: number, depthY: number): void => {
+    const tex = envTexture(scene, file);
+    if (tex) scene.add.image(x, footY, tex).setOrigin(0.5, 1).setScale(envScale * (ts / (PX * ENV_SCALE))).setDepth(tallDepth(depthY) - 0.005);
+  };
+  const boss = map.camps.find((k) => k.campDefId === 'boss')?.pos;
+  for (const t of findTrees(map)) {
+    const x = t.c * ts;
+    const y = (t.r - WALL_H) * ts;
+    const dead = boss !== undefined && Math.hypot(x - boss.x, y - boss.y) < 10 * ts;
+    const h = hash(t.c, t.r, 71) % 5;
+    stand(dead ? 'tree_dead' : h < 2 ? 'tree_pine' : h < 4 ? 'tree_1' : 'tree_2', x, y + ts * 0.75, (t.r + 1) * ts);
   }
-  return view;
+  // Reeds on the river banks, rift crystals around the boss.
+  for (let r = 1; r < map.rows - 1; r++) {
+    for (let c = 1; c < map.cols - 1; c++) {
+      if (tileAt(map, c, r) !== '~') continue;
+      const h = hash(c, r, 80);
+      const nearBoss = boss !== undefined && Math.hypot((c + 0.5) * ts - boss.x, (r + 0.5) * ts - boss.y) < 6 * ts;
+      const bank = [[0, -1], [0, 1], [-1, 0], [1, 0]].some(([dc, dr]) => (nearBoss ? '#' : ',').includes(tileAt(map, c + dc!, r + dr!)));
+      if (bank && h % 100 < (nearBoss ? 45 : 22)) stand(nearBoss ? 'crystal_shard' : 'reed', (c + 0.5) * ts, (r + 0.8) * ts, (r + 0.8) * ts);
+    }
+  }
+  return new MapView(map);
 }

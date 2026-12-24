@@ -5,6 +5,7 @@ import { frame } from '../render/frameState';
 import { css, TEAM_COLOR } from '../render/colors';
 import { SkillBar } from './SkillBar';
 import { bannerFor } from './announce';
+import { PracticePanel } from './PracticePanel';
 import { PauseMenu } from './PauseMenu';
 import { makeButton, type ButtonHandle } from './widgets';
 import { leaveToMenu } from '../scenes/flow';
@@ -50,6 +51,7 @@ export class HudScene extends Phaser.Scene {
   private endSub!: Phaser.GameObjects.Text;
   private offs: (() => void)[] = [];
   private pause!: PauseMenu;
+  private practice!: PracticePanel;
   private endBtn!: ButtonHandle;
   private levelRing: Phaser.GameObjects.Graphics | null = null;
   private readonly names = new Map<string, { name: string; team: 'blue' | 'red' }>();
@@ -111,6 +113,7 @@ export class HudScene extends Phaser.Scene {
     this.shop = new ShopPanel(this, this.net, this.map);
     this.items = new ItemBar(this, this.map, () => this.shop.toggle(frame.snap?.local ?? null));
     this.board = new Scoreboard(this);
+    this.practice = new PracticePanel(this, this.net);
     this.minimap = new Minimap(this, this.map, this.scene.get('Game'));
     this.recallG = this.add.graphics().setDepth(4);
     this.recallText = this.add.text(0, 0, '', { ...style, fontSize: '14px', color: '#bfdbfe' }).setOrigin(0.5).setDepth(4).setVisible(false);
@@ -143,6 +146,7 @@ export class HudScene extends Phaser.Scene {
       this.shop.destroy();
       this.board.destroy();
       this.minimap.destroy();
+      this.practice.destroy();
       this.kills.destroy();
       this.ranking.destroy();
       this.game.events.off(HUD_EVENTS.toggleShop, toggleShop);
@@ -163,7 +167,7 @@ export class HudScene extends Phaser.Scene {
     const name = item?.name ?? ev.itemId;
     const text = !ev.ok
       ? shopFailText(ev.reason)
-      : ev.action === 'buy' ? `Đã mua ${name}` : `Đã bán ${name} (+${sellValue(ev.itemId)} vàng)`;
+      : ev.action === 'buy' ? `Đã mua ${name}` : frame.snap?.practice ? `Đã bỏ ${name}` : `Đã bán ${name} (+${sellValue(ev.itemId)} vàng)`;
     this.items.message(text, ev.ok);
     this.shop.message(text, ev.ok);
   }
@@ -294,6 +298,7 @@ export class HudScene extends Phaser.Scene {
     this.shop.update(snap?.local ?? null);
     this.board.update(snap, w, h);
     this.minimap.update(snap, w, h);
+    this.practice.update(snap);
     this.updateRecall(snap, w, h);
     this.updateConn(w, h);
 

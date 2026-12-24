@@ -3,7 +3,7 @@ import type { CastFxEvent } from '@rift/shared';
 import type { GameNet, HeroView, Snapshot } from '../net';
 import { css, shade } from './colors';
 import { DEPTH_FLOAT, DEPTH_GROUND, DEPTH_OVERLAY } from './depth';
-import { themeFor } from './fxTheme';
+import { themeFor, themeOfSkill } from './fxTheme';
 import { fxColors } from './skillFx';
 import { heroIdOf } from './frameState';
 import { heroColor } from './heroInfo';
@@ -266,13 +266,16 @@ export class SkillCallouts {
       const ch = h.channelUntil ?? 0;
       if (ch > snap.timeMs) {
         const info = this.channelOf(h);
-        if (info && info.prev.kind !== 'none') this.drawChannel(g, h, info.prev, ch, snap.timeMs, now);
+        if (info && info.prev.kind !== 'none') this.drawChannel(g, h, info, ch, snap.timeMs, now);
       }
     }
   }
 
-  private drawChannel(g: Phaser.GameObjects.Graphics, h: HeroView, prev: ChannelPreview, until: number, timeMs: number, now: number): void {
-    const col = this.colorOf(h);
+  private drawChannel(g: Phaser.GameObjects.Graphics, h: HeroView, info: { skillId: string; prev: ChannelPreview }, until: number, timeMs: number, now: number): void {
+    const prev = info.prev;
+    // Same palette as the shot itself; an enemy's channel stays red as a warning.
+    const enemy = h.team !== this.snap?.local?.team;
+    const col = (enemy ? null : themeOfSkill(info.skillId)) ?? this.colorOf(h);
     const total = Math.max(300, prev.kind === 'none' ? 1 : prev.durationMs);
     const p = Phaser.Math.Clamp(1 - (until - timeMs) / total, 0, 1);
     const cx = h.x;
@@ -289,7 +292,7 @@ export class SkillCallouts {
       g.lineStyle(2 + 4 * p, col.accent, 0.6 + 0.4 * p).lineBetween(0, 0, len, 0);
       g.restore();
       // Charge orb at the muzzle with particles spiralling in.
-      const orb = 8 + 26 * p;
+      const orb = prev.shot ? 3 + 5 * p : 8 + 26 * p; // a rifle only glows at the muzzle
       const mx = cx + dx * 26;
       const my = cy - 22 + dy * 26;
       g.fillStyle(col.main, 0.35).fillCircle(mx, my, orb * 1.6);

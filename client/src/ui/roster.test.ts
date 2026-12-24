@@ -33,9 +33,16 @@ describe('roster', () => {
   });
 
   it('lists level-1 stats with overrides applied', () => {
-    const lines = heroStatLines({ heroClass: 'tank', statOverrides: { maxHp: 700 } });
+    const lines = heroStatLines({ heroClass: 'tank', statOverrides: { maxHp: 50 } });
     expect(lines[0]).toBe('Máu 700');
     expect(lines).toHaveLength(7);
     expect(lines).toContain('Tốc chạy 330');
+  });
+});
+
+describe('heroStatLines with overrides', () => {
+  it('adds the hero overrides to the class stats', () => {
+    expect(heroStatLines(HEROES['lumen']!)).toContain('Tầm đánh 480');
+    expect(heroStatLines(HEROES['rex']!)).toContain('Tầm đánh 550');
   });
 });

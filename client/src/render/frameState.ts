@@ -53,3 +53,6 @@ export interface DevApi {
 export function devOf(net: unknown): DevApi | undefined {
   return (net as { dev?: DevApi }).dev;
 }
+
+/** Skill the player is aiming right now (hold-to-aim), 0 = none, and the cursor in world px. */
+export const aimState = { slot: 0, x: 0, y: 0 };

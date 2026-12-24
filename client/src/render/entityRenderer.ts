@@ -1,10 +1,16 @@
 import Phaser from 'phaser';
+import { HEROES } from '@rift/shared';
 import type { EntityView, HeroView } from '../net';
 import { heroIdOf, attackingAtOf, castingUntilOf, channelUntilOf } from './frameState';
 import { teamColor, NEUTRAL_COLOR, css, shade } from './colors';
 import { defOf, heroColor } from './heroInfo';
 import { monsterLook } from './monsterInfo';
 import { structureBox } from './structureRenderer';
+import { aimState } from './frameState';
+import { envScale, envTexture } from './envArt';
+import { ENV_SCALE, unitArt, type UnitArt } from './envFiles';
+import { HeroRig, rigFor } from './heroRig';
+import { RIGS, servantLean, swingAt } from './rigPose';
 import { PAD, bodyTexture, minionTexture, skeletonTexture, faceTexture, lockTexture, ringTexture, whiteKey } from './bake';
 import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
 import type { MapView } from './mapRenderer';
@@ -65,9 +71,12 @@ export function bodyBox(e: EntityView): BodyBox {
     const b = structureBox(e);
     return { x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, height: b.y1 - b.y0 };
   }
+  const rig = isHero(e) ? RIGS[heroIdOf(e)] : undefined;
+  const art = isHero(e) ? null : unitArt(e);
   const r = radiusOf(e);
-  const h = r * 2;
-  return { x0: e.x - r * 0.95, x1: e.x + r * 0.95, y0: e.y - h, y1: e.y + r * 0.35, height: h };
+  const h = rig ? rig.height * rig.scale : art ? art.h * art.scale : r * 2;
+  const half = rig ? (rig.width * rig.scale) / 2 : art ? art.w * art.scale * 0.42 : r * 0.95;
+  return { x0: e.x - half, x1: e.x + half, y0: e.y - h, y1: e.y + r * 0.35, height: h };
 }
 
 function paintBody(g: Phaser.GameObjects.Graphics, w: number, h: number, fill: number, alpha: number, outline: boolean): void {
@@ -80,7 +89,14 @@ function paintBody(g: Phaser.GameObjects.Graphics, w: number, h: number, fill: n
   }
 }
 
-interface GhostInfo { bodyKey: string; bodyOrigY: number; x: number; y: number }
+const summonWindup = (defId: string): number =>
+  Object.values(HEROES).flatMap((h) => h.summons ?? []).find((s) => s.id === defId)?.basicAttack.windupMs ?? 250;
+
+interface GhostInfo { bodyKey: string; bodyOrigY: number; scale: number; flip: boolean; x: number; y: number }
+
+/** Drawn units have no windup in the snapshot: time from the start of the blow to its hit. */
+const MINION_WINDUP_MS = 200;
+const MONSTER_WINDUP_MS = 300;
 
 /** Sprite parts are baked canvas textures (see bake.ts) so 100 entities cost images, not per-frame path drawing. */
 class EntitySprite {
@@ -123,8 +139,18 @@ class EntitySprite {
   private readonly isMinion: boolean;
   private readonly barH: number;
   private lastHit = false;
-  readonly bodyKey: string;
-  readonly bodyOrigY: number;
+  /** Hero drawn from separate pictures; null = placeholder body. */
+  private readonly rig: HeroRig | null = null;
+  /** Drawn unit of the environment art: a front and a back picture, both looking right. */
+  private readonly unit: UnitArt | null = null;
+  private unitBack = false;
+  private readonly bodyScale: number = 1;
+  /** Servant, minion or monster drawn as one picture (looks right). */
+  private readonly drawnBody: Phaser.GameObjects.Image | null = null;
+  private drawnFlip = false;
+  private readonly windupMs: number = 0;
+  private bodyKey: string;
+  private readonly bodyOrigY: number;
   x = 0;
   y = 0;
   seen = true;
@@ -132,11 +158,14 @@ class EntitySprite {
   constructor(private readonly scene: Phaser.Scene, e: EntityView) {
     const r = (this.r = radiusOf(e));
     const hero = isHero(e);
-    const w = (this.w = r * 1.8);
-    const h = (this.h = r * 2);
+    const rigDef = hero ? rigFor(scene, heroIdOf(e)) : null;
+    const art = hero ? null : unitArt(e);
+    this.unit = art && envTexture(scene, art.front) && envTexture(scene, art.back) ? art : null;
+    const w = (this.w = rigDef ? rigDef.width * rigDef.scale * 0.9 : this.unit ? this.unit.w * this.unit.scale * 0.8 : r * 1.8);
+    const h = (this.h = rigDef ? rigDef.height * rigDef.scale : this.unit ? this.unit.h * this.unit.scale : r * 2);
     const team = teamColor(e.team);
     const minion = (this.isMinion = e.kind === 'minion');
-    this.barW = minion ? 22 : Math.max(30, w * 1.25);
+    this.barW = minion ? 28 : Math.max(30, r * 2.25);
     this.barH = minion ? 4 : 5;
     this.barColor = team;
     this.x = e.x;
@@ -144,7 +173,7 @@ class EntitySprite {
     this.fx = new StatusFx(scene);
 
     // Ground layer: shadow + team ring (flat ellipse, 0.5 aspect) and the lock mark.
-    this.ring = scene.add.image(e.x, e.y, ringTexture(scene, r, team).key).setDepth(DEPTH_GROUND + 0.2);
+    this.ring = scene.add.image(e.x, e.y, ringTexture(scene, minion && this.unit ? r * 1.25 : r, team).key).setDepth(DEPTH_GROUND + 0.2);
     this.lockMark = scene.add.image(e.x, e.y, lockTexture(scene, r)).setDepth(DEPTH_GROUND + 0.3).setVisible(false);
 
     // Standing body.
@@ -166,14 +195,35 @@ class EntitySprite {
     const bodyI = scene.add.image(0, 0, bt.key).setOrigin(0.5, anchorY(bt));
     const ft = bodyTexture(scene, w, h, fill, stripe, ch, 'flash');
     this.flashI = scene.add.image(0, 0, ft.key).setOrigin(0.5, anchorY(ft)).setAlpha(0);
+    if (bt.drawn) {
+      this.drawnBody = bodyI;
+      this.windupMs = summonWindup(e.defId);
+      this.flashI.setTexture(bt.key).setOrigin(0.5, anchorY(bt)).setTintFill(0xffffff);
+    }
+    if (this.unit) {
+      this.drawnBody = bodyI;
+      this.windupMs = minion ? MINION_WINDUP_MS : MONSTER_WINDUP_MS;
+      this.bodyScale = envScale * (this.unit.scale / ENV_SCALE);
+      this.bodyKey = envTexture(scene, this.unit.front) ?? bt.key;
+      this.bodyOrigY = this.unit.originY;
+      for (const img of [bodyI, this.flashI]) img.setTexture(this.bodyKey).setOrigin(0.5, this.bodyOrigY).setScale(this.bodyScale);
+      this.flashI.setTintFill(0xffffff);
+    }
     const lt = bodyTexture(scene, w, h, fill, stripe, ch, 'lock');
     this.lockBox = scene.add.image(0, 0, lt.key).setOrigin(0.5, anchorY(lt)).setVisible(false);
     this.face = scene.add.image(0, -h * 0.72, faceTexture(scene));
     this.body = scene.add.container(e.x, e.y, [bodyI, this.flashI, this.face, this.lockBox]);
 
+    if (rigDef) {
+      this.rig = new HeroRig(scene, heroIdOf(e), rigDef);
+      this.windupMs = defOf(e)?.basicAttack.windupMs ?? 0;
+      for (const o of [bodyI, this.flashI, this.face, this.lockBox]) o.setVisible(false);
+      this.body.add(this.rig.root);
+    }
+
     // Overlay: hp bar and name follow the body height.
     const white = whiteKey(scene);
-    const by = minion ? -h - 7 : -h - 10;
+    const by = minion ? -h - 7 : bt.drawn ? PAD * 2 - bt.h - 8 : -h - 10;
     this.barBg = scene.add.image(-this.barW / 2 - 1, by - 1, white).setOrigin(0, 0).setTint(0x000000).setAlpha(0.75);
     this.barBg.setDisplaySize(this.barW + 2, this.barH + 2);
     this.barFill = scene.add.image(-this.barW / 2, by, white).setOrigin(0, 0).setTint(team);
@@ -229,11 +279,15 @@ class EntitySprite {
 
   /** Plain copy of what a death ghost needs (the sprite itself gets destroyed). */
   ghostInfo(): GhostInfo {
-    return { bodyKey: this.bodyKey, bodyOrigY: this.bodyOrigY, x: this.x, y: this.y };
+    return { bodyKey: this.bodyKey, bodyOrigY: this.bodyOrigY, scale: this.bodyScale, flip: this.drawnFlip, x: this.x, y: this.y };
   }
 
   flash(now: number): void {
     this.flashAt = now;
+  }
+
+  cast(slot: 1 | 2 | 3, now: number, travelMs: number, channel: boolean): void {
+    this.rig?.cast(slot, now, travelMs, channel);
   }
 
   /** True when the unit must not be drawn at all (enemy in stealth). */
@@ -252,7 +306,7 @@ class EntitySprite {
     }
     this.lastX = e.x;
     this.lastY = e.y;
-    const bob = this.phase > 0 ? Math.abs(Math.sin(this.phase)) * 3 : 0;
+    const bob = this.unit?.floats && !dead ? 5 + Math.sin(now / 420) * 4 : this.phase > 0 && !this.rig ? Math.abs(Math.sin(this.phase)) * 3 : 0;
     const sf = this.fx.update({ e, x, y, timeMs, now, r: this.r, w: this.w, h: this.h, dead, moving: this.phase > 0 });
     this.legend = sf.looks;
     const lift = Math.round(sf.lift);
@@ -262,7 +316,29 @@ class EntitySprite {
     let oy = 0;
     const since = timeMs - attackingAtOf(e);
     const lungeMs = this.isMinion ? MINION_LUNGE_MS : LUNGE_MS;
-    if (!dead && since >= 0 && since < lungeMs) {
+    if (this.rig) {
+      const aimed = aimState.slot !== 0 && e.id === ctx.localId;
+      this.rig.update({
+        x: e.x, y: e.y, facing: e.facing, dead, timeMs, now, attackingAt: attackingAtOf(e), windupMs: this.windupMs,
+        casting: castingUntilOf(e) > timeMs,
+        channelling: channelUntilOf(e) > timeMs,
+        slot: aimed ? aimState.slot : castingUntilOf(e) > timeMs && isHero(e) ? (e.castingSlot ?? 0) : 0,
+        aim: aimed ? Math.atan2(aimState.y - e.y, aimState.x - e.x) : null,
+      });
+      this.rig.setHit(now - this.flashAt);
+      ox = Math.cos(e.facing) * this.rig.strike * 9;
+      oy = Math.sin(e.facing) * this.rig.strike * 6;
+    } else if (this.drawnBody) {
+      const swing = dead ? 0 : swingAt(since, this.windupMs);
+      if (Math.abs(Math.cos(e.facing)) > 0.05) this.drawnFlip = Math.cos(e.facing) < 0;
+      if (this.unit) this.showView(this.unit, Math.sin(e.facing));
+      // Big bodies lean less, or their heads would fly about.
+      const calm = this.unit && !this.isMinion ? 0.4 : 1;
+      const lean = servantLean(this.phase, swing) * calm * (this.drawnFlip ? -1 : 1);
+      for (const img of [this.drawnBody, this.flashI]) img.setFlipX(this.drawnFlip).setRotation(lean);
+      ox = Math.cos(e.facing) * Math.max(-0.3, swing) * 11;
+      oy = Math.sin(e.facing) * Math.max(-0.3, swing) * 8;
+    } else if (!dead && since >= 0 && since < lungeMs) {
       const k = Math.sin((Math.PI * since) / lungeMs) * (this.isMinion ? 5 : 9);
       ox = Math.cos(e.facing) * k;
       oy = Math.sin(e.facing) * k * 0.7;
@@ -291,14 +367,14 @@ class EntitySprite {
 
     // Face dots shift toward facing and hide when looking away (north).
     this.face.setX(Math.round(Math.cos(e.facing) * this.r * 0.4));
-    this.face.setVisible(Math.sin(e.facing) > -0.5);
+    this.face.setVisible(!this.rig && !this.drawnBody && Math.sin(e.facing) > -0.5);
 
     this.flashI.setAlpha(Math.max(0, 1 - (now - this.flashAt) / FLASH_MS) * 0.8);
 
     if (locked !== this.lockShown) {
       this.lockShown = locked;
       this.lockMark.setVisible(locked);
-      this.lockBox.setVisible(locked);
+      this.lockBox.setVisible(locked && !this.rig && !this.drawnBody);
     }
 
     if (this.silhouette) {
@@ -339,6 +415,16 @@ class EntitySprite {
     const sh = e.shield > 0 && e.maxHp > 0;
     this.barShield.setVisible(sh);
     if (sh) this.barShield.setDisplaySize(Math.round(this.barW * Math.min(1, e.shield / e.maxHp)), 2);
+  }
+
+  /** Front or back picture; the small dead zone keeps it from flickering when the unit looks straight sideways. */
+  private showView(unit: UnitArt, up: number): void {
+    const back = this.unitBack ? up < -0.15 : up < -0.4;
+    if (back === this.unitBack) return;
+    this.unitBack = back;
+    this.bodyKey = envTexture(this.scene, back ? unit.back : unit.front) ?? this.bodyKey;
+    this.drawnBody?.setTexture(this.bodyKey);
+    this.flashI.setTexture(this.bodyKey);
   }
 
   private updateCastBar(e: EntityView, timeMs: number): void {
@@ -466,7 +552,7 @@ class EntitySprite {
 export class EntityLayer {
   private readonly sprites = new Map<string, EntitySprite>();
   /** Fading copies of minions that just died (they vanish from state immediately). */
-  private readonly ghosts: { img: Phaser.GameObjects.Image; born: number; y: number }[] = [];
+  private readonly ghosts: { img: Phaser.GameObjects.Image; born: number; y: number; scale: number }[] = [];
   private readonly ghostFree: Phaser.GameObjects.Image[] = [];
   private readonly deaths = new Set<string>();
   private readonly recent = new Map<string, { info: GhostInfo; at: number }>();
@@ -558,8 +644,8 @@ export class EntityLayer {
 
   private spawnGhost(i: GhostInfo): void {
     const img = this.ghostFree.pop() ?? this.scene.add.image(0, 0, i.bodyKey);
-    img.setTexture(i.bodyKey).setOrigin(0.5, i.bodyOrigY).setPosition(i.x, i.y).setVisible(true).setAlpha(0.9).setScale(1).setDepth(tallDepth(i.y));
-    this.ghosts.push({ img, born: this.scene.time.now, y: i.y });
+    img.setTexture(i.bodyKey).setOrigin(0.5, i.bodyOrigY).setPosition(i.x, i.y).setVisible(true).setAlpha(0.9).setScale(i.scale).setFlipX(i.flip).setDepth(tallDepth(i.y));
+    this.ghosts.push({ img, born: this.scene.time.now, y: i.y, scale: i.scale });
   }
 
   private updateGhosts(now: number): void {
@@ -572,7 +658,7 @@ export class EntityLayer {
         this.ghosts.splice(i, 1);
         continue;
       }
-      g.img.setAlpha(0.9 * (1 - k)).setScale(1 + k * 0.5, 1 - k * 0.4).setY(Math.round(g.y - k * 8));
+      g.img.setAlpha(0.9 * (1 - k)).setScale(g.scale * (1 + k * 0.5), g.scale * (1 - k * 0.4)).setY(Math.round(g.y - k * 8));
     }
     for (const [id, r] of this.recent) if (now - r.at > 1500) this.recent.delete(id);
     if (this.deaths.size > 64) this.deaths.clear();
@@ -581,6 +667,11 @@ export class EntityLayer {
   /** Red flash on a unit that was hit. */
   flash(id: string): void {
     this.sprites.get(id)?.flash(this.scene.time.now);
+  }
+
+  /** A hero's skill went off (castFx). `travelMs`: duration of a dash or leap, else 0. `channel`: start of a channelled skill. */
+  onCast(id: string, slot: 1 | 2 | 3, travelMs: number, channel = false): void {
+    this.sprites.get(id)?.cast(slot, this.scene.time.now, travelMs, channel);
   }
 
   get count(): number {

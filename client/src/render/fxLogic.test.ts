@@ -9,7 +9,7 @@ describe('fxLogic', () => {
     expect(projectileFxName('nguyetco_1')).toBe('iceArrow');
     expect(projectileFxName('ragna_3')).toBe('javelin');
     expect(projectileFxName('rex_2')).toBe('grenade');
-    expect(projectileFxName('rex_3')).toBe('machineGun'); // nested in channel.onTick
+    expect(projectileFxName('rex_3')).toBe('sonicBullet'); // nested in channel.onComplete
   });
   it('stone skin needs shield + active slow', () => {
     const slow = [{ type: 'slow', endsAt: 5000 }];

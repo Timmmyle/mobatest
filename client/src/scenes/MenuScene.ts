@@ -7,7 +7,7 @@ import { FONT, label, makeButton, makePanel, makeSettingsBlock, PAL } from '../u
 import { cssPerUnit, useUiCamera, viewSize } from '../render/display';
 
 /** 'room' = custom room with friends (create one, or join one by code: registry 'roomCode'). */
-export type PlayMode = 'bots' | 'online' | 'room';
+export type PlayMode = 'bots' | 'online' | 'room' | 'practice';
 
 /** Room codes as the server makes them (MatchRoom.roomCode): letters and digits, upper case. */
 export function normalizeRoomCode(raw: string): string {
@@ -110,12 +110,15 @@ export class MenuScene extends Phaser.Scene {
     root.add(label(this, cx, by - 30, 'Tên của bạn', 13, PAL.dim));
 
     const bw = 280;
-    const bh = 52;
+    // five buttons between the name field and the hint line, also in a low window
+    const step = Math.min(66, Math.floor((h - 60 - (by + 62) - 26) / 4));
+    const bh = Math.min(52, step - 8);
     const bots = makeButton(this, cx, by + 62, bw, bh, 'Chơi với bot', () => this.go('bots'), { primary: true, size: 22 });
-    const online = makeButton(this, cx, by + 62 + 66, bw, bh, 'Chơi online', () => this.go('online'), { size: 22 });
-    const room = makeButton(this, cx, by + 62 + 132, bw, bh, 'Chơi cùng bạn', () => this.openRoom(), { size: 22 });
-    const settings = makeButton(this, cx, by + 62 + 198, bw, bh, 'Cài đặt', () => this.openSettings(), { size: 22 });
-    root.add([...bots.objs, ...online.objs, ...room.objs, ...settings.objs]);
+    const online = makeButton(this, cx, by + 62 + step, bw, bh, 'Chơi online', () => this.go('online'), { size: 22 });
+    const room = makeButton(this, cx, by + 62 + step * 2, bw, bh, 'Chơi cùng bạn', () => this.openRoom(), { size: 22 });
+    const practice = makeButton(this, cx, by + 62 + step * 3, bw, bh, 'Huấn luyện', () => this.go('practice'), { size: 22 });
+    const settings = makeButton(this, cx, by + 62 + step * 4, bw, bh, 'Cài đặt', () => this.openSettings(), { size: 22 });
+    root.add([...bots.objs, ...online.objs, ...room.objs, ...practice.objs, ...settings.objs]);
     root.add(label(this, cx, h - 44, 'Enter: chơi với bot  ·  M: tắt/bật tiếng  ·  Trong trận: Esc mở menu', 13, PAL.dim));
     const notice = this.registry.get('menuNotice') as string | undefined;
     if (notice) {

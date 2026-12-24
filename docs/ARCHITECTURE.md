@@ -389,17 +389,18 @@ Vesk 3 (Màn đêm) cho tham khảo – `zone` r=500 6s đặt tại chỗ Vesk,
 ```
 Nội tại Ion: `{ on:'onBasicHit', effects:[{ type:'mark', markId:'ion_charge', durationMs:4000, maxStacks:3, atMaxStacks:{ consume:true, effects:[{ type:'damage', damageType:'magic', amount:{ base: 40, apRatio: 0.3 } }] } }] }`. Bẫy Ion (chiêu 2): `zone` + `trigger:{ filter:{team:'enemy', kinds:['hero','minion','monster']}, consume:true, armMs:500 }`, `hiddenFromEnemies:true`, `maxActive:2`, `groups:[{ filter:{team:'enemy'}, onEnter:[{ type:'status', status:'root', durationMs:1000 }] }]`.
 
-**Rex 3 – Súng máy: đứng yên xả 3s (×4 tốc đánh, −40% sát thương mỗi viên).** `channel` với `attackSpeedTicks: 4` → mỗi tick cách nhau `1000 / (tốc đánh × 4)` ms; `aim:'live'` để bắn theo con trỏ; mỗi viên 60% AD.
+**Rex 3 – Đạn siêu thanh: đứng yên ngắm 1s rồi bắn đúng một viên, bay xuyên tường tới hết bản đồ.** `channel` với `aim:'live'` (đổi hướng được tới lúc bắn), viên đạn nằm trong `onComplete` nên bị khống chế là mất. Đạn `stopAtWalls:false` vẫn dừng ở mép bản đồ. Khối `onTick` + `attackSpeedTicks` (xả đạn liên tục) engine vẫn hỗ trợ, hiện không tướng nào dùng.
 ```ts
 {
-  id: 'rex_3', slot: 3, name: 'Súng máy', description: 'Đứng yên xả đạn 3s theo hướng con trỏ: ×4 tốc đánh, mỗi viên −40% sát thương.',
-  maxRank: 2, cooldownMs: [70000, 55000], targeting: 'direction', castRange: 550,
-  indicator: { shape: 'line', length: 550, width: 30 },
+  id: 'rex_3', slot: 3, name: 'Đạn siêu thanh',
+  maxRank: 2, cooldownMs: [85000, 68000], targeting: 'direction', castRange: 5500,
+  indicator: { shape: 'line', length: 5500, width: 80 },
   actions: [{
-    kind: 'channel', durationMs: 3000, rootSelf: true, interruptedBy: ['cc'], aim: 'live', attackSpeedTicks: 4,
-    onTick: [{
-      kind: 'projectile', speed: 1400, range: 550, radius: 10, filter: { team: 'enemy' },
-      onHit: [{ type: 'damage', damageType: 'physical', amount: { adRatio: 0.6 } }],
+    kind: 'channel', durationMs: 1000, rootSelf: true, interruptedBy: ['cc'], aim: 'live',
+    onComplete: [{
+      kind: 'projectile', speed: 3200, range: 5500, radius: 40, pierce: true, stopAtWalls: false,
+      filter: { team: 'enemy' }, fx: 'sonicBullet',
+      onHit: [{ type: 'damage', damageType: 'physical', amount: { base: [190, 325], adRatio: 1.6 } }],
     }],
   }],
 }
@@ -600,6 +601,8 @@ Client → server (`room.send(C2S.x, payload)`):
 | `buy` / `sell` | `{ itemId }` / `{ slot }` | chỉ khi trong `SHOP_RADIUS` |
 | `selectHero` | `{ heroId }` | pha chọn tướng (M6) |
 
+**Phòng huấn luyện** (`JoinOptions.practice: true`, `server/src/sim/practice.ts`): phòng riêng 1 người, bản đồ thường, 1 tướng địch. `practice` (`PracticeMsg`): `level {who, level}`, `enemyHero {heroId}`, `fight {on}` (địch là bot / đứng yên), `minions {on}`, `bring`, `restore`; phòng khác bỏ qua. `World.practice = true`: người chơi mua đồ miễn phí ở mọi nơi, không ai nhận XP. Hạ cấp thì hoàn lại hết điểm chiêu. Hồi sinh sau 3 giây tại chỗ. State: `practice`, `practiceFight`, `practiceMinions`. Bảng điều khiển: `client/src/ui/PracticePanel.ts`.
+
 Dev (T3.1, server bỏ qua khi `NODE_ENV=production`): `devTeleport {x,y}`, `devSetLevel {level}`, `devResetCooldowns {}`.
 
 Server → client (`room.onMessage(S2C.x, cb)`): `damage`, `heal`, `death`, `respawn`, `levelUp`, `gold` (chỉ chủ), `castFx`, `castFailed` (chỉ người cast), `announce`, `gameOver`, `shop` (M5, chỉ người mua: `ShopEvent { heroId, action: 'buy'|'sell', ok, itemId, slot, gold, reason? }`). `AnnounceEvent.kind` thêm `heraldSpawned` (M5). Payload xem file.
@@ -741,3 +744,17 @@ Chốt giá trị nào thì sửa GAME_DESIGN trước rồi sửa `constants.ts
 ## Co giãn màn hình (client)
 
 `client/src/render/display.ts`: canvas luôn có đúng số pixel thật của màn hình (kích thước CSS × `devicePixelRatio`), trình duyệt không phóng ảnh nên chữ không vỡ. Mọi scene tính vị trí theo "đơn vị UI" (`viewSize`, `uiPoint`), không dùng `scale.width` hay `pointer.x` trực tiếp; `display.scale` là số pixel cho một đơn vị (bước 0,25, tăng theo chiều cao màn hình), dùng cho cả camera HUD, camera trận đấu và độ phân giải của `Text`.
+
+## Tướng ghép từ hình rời (client)
+
+- Hình gốc ở `art/<id>/`, bản game dùng ở `client/public/heroes/<id>/parts/`: `head_*`, `body_*` (front, back, side; khung 64×64, chân ở y=61), `arm`, `foot`, tùy tướng thêm `weapon` (khung 64×64, chỗ cầm ở giữa) và `shield`. Hình ngang quay sang phải, game tự lật. Có 8 hướng: hướng chéo dùng `*_front_diag`, `*_back_diag`; tướng chưa có hình chéo thì trỏ tạm về 3 góc kia trong `RIGS.<id>.art`.
+- `client/src/render/rigPose.ts`: dữ liệu khớp từng tướng (`RIGS`) và công thức dáng (đi, đánh, tung chiêu), không phụ thuộc Phaser. `heroRig.ts` nạp và ghép hình.
+- Thêm tướng: chép hình vào `parts/`, thêm một mục trong `RIGS`. Thiếu file nào thì tướng đó tự quay về hình tạm.
+- 1 pixel hình = 1.5 px thế giới. Chuyển động chỉ để hiển thị; sát thương và thời điểm trúng đòn vẫn do server quyết định.
+- Vũ khí (`RIGS.<id>.weapon.style`): `slash` (Aldric, Kage, Kharzul, Ion), `spear` (Ragna), `gun` (Rex, Lumen), `staff` (Pyra, Nguyệt Cơ, Mor'Ghul), `bow` (Elara, cần thêm `arrow.png` và `weapon_drawn.png`, hiện khi giương cung). Hình đạn: `rock` (Gorrum), `dart` (Kage), `arrow` (Elara), `javelin` (Ragna), `ice_shard` (Nguyệt Cơ), `bullet`, `grenade` (Rex), `hook` (Atlas-7), `soul` (Mor'Ghul), `light_bolt` (Lumen); khai báo ở `BASIC_ART` / `SKILL_ART` trong `projectileRenderer.ts`. Bẫy của Ion: `trap`; xương binh: `skeleton`.
+- Kage, Pyra, Elara được vẽ bằng `node art/tools/draw-heroes.mjs [id]`: mỗi ký tự là một pixel, sửa rồi chạy lại là hình trong game đổi theo. Lệnh này ghi đè `art/<id>/` và `parts/`; nếu thay bằng hình vẽ tay thì đừng chạy lại cho tướng đó.
+- Dáng ngắm: khi người chơi giữ phím chiêu (`aimState`) hoặc tướng đang vận chiêu (`castingSlot`), tướng quay về hướng ngắm và vào thế của chiêu đó. `RIGS.<id>.ammo` là thứ cầm trên tay trước khi bắn (Kage cất kiếm, cầm `dart`). Dáng khi giữ phím chỉ người chơi đó thấy, không gửi lên server.
+- Tường lửa của Pyra: `client/src/render/fireWall.ts`, ghép từ `flame1.png`, `flame2.png`; ngọn lửa luôn đứng thẳng và che nhau với tướng theo chiều sâu.
+- Giáo của Ragna: `thrust` (đâm, chân bước dài), `spin` (cả người xoay hai vòng, `spinAt` cộng thêm góc nhìn), `hurl` (phóng lao, tay trống) rồi `fetch` (chạy tới chỗ giáo cắm, tới nơi mới cầm lại).
+- Chiêu vận lâu (Đạn siêu thanh của Rex, Phán quyết của Lumen): `castFx` loại `channel` giữ dáng ngắm tới khi `channelUntil` hết, rồi tới động tác bắn.
+- Tướng tay không (Gorrum, Thiết Ngưu, Vesk, Atlas-7) không có `weapon`. Động tác riêng: `ram` (húc, cúi đầu lao tới), `roar` (gầm, dang tay). `RIGS.<id>.tuck` kéo vai vào thân khi tay xoay, để cánh tay không rời khỏi người.

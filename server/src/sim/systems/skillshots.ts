@@ -1,7 +1,7 @@
 /*
  * Skill projectiles (SkillAction 'projectile', part of system 8). Fly straight along ctx.dir:
  *  - hit units on the swept segment (each unit once), nearest first; stop on the first hit unless `pierce`;
- *  - stop at walls (unless stopAtWalls:false), at the end of `range`, or when a zone blocks them;
+ *  - stop at walls (unless stopAtWalls:false), at the map edge, at the end of `range`, or when a zone blocks them;
  *  - on stop: `explode` area at the stop point, onCaster (perHit), then `onEnd` actions with ctx.point = stop point.
  * Synced into MatchState.projectiles with fx = skill id (one extra sync at the stop point, like basic attacks).
  */
@@ -71,6 +71,12 @@ export function skillShotSystem(world: World): void {
         if (a.stopAtWalls !== false && isBlockedAt(world.grid, x, y)) {
           step = Math.max(0, t - WALL_STEP);
           endReason = 'wall';
+          break;
+        }
+        // a shot that ignores walls still ends at the map edge
+        if (x < 0 || y < 0 || x > world.grid.cols * world.grid.tileSize || y > world.grid.rows * world.grid.tileSize) {
+          step = t;
+          endReason = 'range';
           break;
         }
         if (world.zones.size > 0 && blockingZoneAt(world, p.team, x, y, a.radius)) {

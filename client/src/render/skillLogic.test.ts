@@ -43,7 +43,7 @@ describe('skillLogic', () => {
       expect(lumen.durationMs).toBe(1500);
       expect(lumen.width).toBe(90);
     }
-    expect(channelPreview(skillOfHero('rex', 3)).kind).toBe('sustain');
+    expect(channelPreview(skillOfHero('rex', 3))).toEqual({ kind: 'beam', length: 5500, width: 80, durationMs: 1000, shot: true });
     expect(channelPreview(skillOfHero('lumen', 1)).kind).toBe('none');
     expect(channelPreview(undefined).kind).toBe('none');
   });

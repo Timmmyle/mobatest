@@ -24,6 +24,7 @@ export function castSoundFor(ev: Pick<CastFxEvent, 'fx' | 'kind'> & { skillId?: 
   if (/energyshield|shield/i.test(fx)) return 'castShield';
   if (/blood/i.test(fx)) return 'castSlash';
   if (/quake/i.test(fx)) return 'castQuake';
+  if (/sonic/i.test(fx)) return 'castBoom';
   if (/machinegun/i.test(fx)) return 'castGun';
   if (/grenade/i.test(fx)) return ev.kind === 'circle' ? 'castBoom' : 'castDash';
   if (/roar/i.test(fx)) return 'castRoar';

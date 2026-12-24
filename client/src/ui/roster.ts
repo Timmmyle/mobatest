@@ -1,4 +1,4 @@
-import { CLASS_BASE_STATS, type HeroClass, type HeroDef, type WorldId } from '@rift/shared';
+import { heroStatsAtLevel, type HeroClass, type HeroDef, type WorldId } from '@rift/shared';
 
 /**
  * The 15-hero roster shown on the hero-select screen (GAME_DESIGN section 6).
@@ -79,7 +79,7 @@ export const DIFFICULTY_LABEL: Readonly<Record<HeroDef['difficulty'], string>> =
 
 /** Level-1 stats lines for the hero detail panel: class base stats plus the hero's flat overrides. */
 export function heroStatLines(def: Pick<HeroDef, 'heroClass' | 'statOverrides'>): string[] {
-  const s = { ...CLASS_BASE_STATS[def.heroClass].base, ...(def.statOverrides ?? {}) };
+  const s = heroStatsAtLevel(def.heroClass, 1, def.statOverrides);
   const r = (n: number): number => Math.round(n);
   return [
     `Máu ${r(s.maxHp)}`,

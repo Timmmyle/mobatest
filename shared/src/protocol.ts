@@ -25,6 +25,8 @@ export const C2S = {
   lobbySetTeam: 'lobbySetTeam',
   /** Custom room lobby: host starts the match. */
   lobbyStart: 'lobbyStart',
+  /** Practice room (JoinOptions.practice): levels, enemy hero, waves... */
+  practice: 'practice',
   /** Dev only (T3.1): ignored by servers running with NODE_ENV=production. */
   devTeleport: 'devTeleport',
   devSetLevel: 'devSetLevel',
@@ -100,6 +102,18 @@ export interface LobbyStartMsg {
   fillBots?: boolean;
 }
 
+/** Practice room controls (ignored in every other room). */
+export type PracticeMsg =
+  | { type: 'level'; who: 'me' | 'enemy'; level: number }
+  | { type: 'enemyHero'; heroId: string }
+  /** true = the enemy plays as a bot, false = it stands still. */
+  | { type: 'fight'; on: boolean }
+  | { type: 'minions'; on: boolean }
+  /** Puts the enemy in front of the player. */
+  | { type: 'bring' }
+  /** Full HP and all skills ready for both heroes. */
+  | { type: 'restore' };
+
 /** Dev (T3.1): teleport the own hero to (x, y) world px (nearest free spot). */
 export interface DevTeleportMsg {
   x: number;
@@ -129,6 +143,7 @@ export interface ClientMessages {
   lobbyRemoveBot: LobbyBotMsg;
   lobbySetTeam: LobbySetTeamMsg;
   lobbyStart: LobbyStartMsg;
+  practice: PracticeMsg;
   devTeleport: DevTeleportMsg;
   devSetLevel: DevSetLevelMsg;
   devResetCooldowns: DevResetCooldownsMsg;
@@ -156,6 +171,11 @@ export interface JoinOptions {
    * until its host (MatchState.hostId) starts it. Friends may still join after the start (they take a bot's seat).
    */
   lobby?: boolean;
+  /**
+   * Practice room ("Huấn luyện"): only read when the room is created. Private, one player against one
+   * enemy hero; free items anywhere, levels chosen with C2S.practice.
+   */
+  practice?: boolean;
 }
 
 // ── Server → Client events ───────────────────────────────────────────────────

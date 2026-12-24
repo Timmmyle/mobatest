@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { HEROES, type HeroDef } from '@rift/shared';
 import { ROW_Y, SKILL_MAP, damageTo, harness, heroDef, ofType, put, skill, type Harness } from './fixtures/skillKit';
+import { tileCenter } from './fixtures/testMap';
 import { applyStatus } from './skills/effects';
 import { spawnMinion } from './systems/minions';
 import type { SimHero } from './types';
@@ -15,6 +16,7 @@ const kharzul = HEROES['kharzul']!;
 const ion = HEROES['ion']!;
 const morghul = HEROES['morghul']!;
 const lumen = HEROES['lumen']!;
+const rex = HEROES['rex']!;
 
 const FAR = { x: 1300, y: ROW_Y };
 
@@ -399,5 +401,52 @@ describe('Lumen', () => {
     give(i, i.a, 'stun', 300);
     i.run(40);
     expect(damageTo(i.events, 'b')).toBe(0);
+  });
+});
+
+describe('Rex 3 – supersonic bullet', () => {
+  it('one shot after a 1 s aim: pierces, crosses walls and ends at the map edge; CC interrupts it', () => {
+    // wall col 22 rows 2–9 stands between them on row 5
+    const y = tileCenter(0, 5).y;
+    const setup = () => {
+      const h = harness(rex);
+      put(h.a, tileCenter(18, 5).x, y);
+      put(h.b, tileCenter(25, 5).x, y);
+      h.w.enqueueInput('a', { seq: 1, move: { x: 0, y: 0 }, aim: { x: 2000, y } });
+      h.cast(h.a, 3, { x: 2000, y });
+      return h;
+    };
+    const h = setup();
+    h.run(16);
+    expect(h.w.skillShots.size).toBe(0);
+    expect(damageTo(h.events, 'b')).toBe(0);
+    let shots = 0;
+    let far = 0;
+    for (let i = 0; i < 60; i++) {
+      h.run(1);
+      shots = Math.max(shots, h.w.skillShots.size);
+      for (const s of h.w.skillShots.values()) far = Math.max(far, s.x);
+    }
+    expect(shots).toBe(1);
+    expect(h.events.filter((e) => e.type === 'damage' && e.data.targetId === 'b')).toHaveLength(1);
+    expect(damageTo(h.events, 'b')).toBeGreaterThan(190);
+    const edge = h.w.grid.cols * h.w.grid.tileSize;
+    expect(far).toBeGreaterThan(edge - 200);
+    expect(far).toBeLessThan(edge + 20);
+    expect(h.w.skillShots.size).toBe(0);
+
+    const i = setup();
+    i.run(8);
+    give(i, i.a, 'stun', 300);
+    i.run(60);
+    expect(damageTo(i.events, 'b')).toBe(0);
+  });
+});
+
+describe('Lumen – basic attack range', () => {
+  it('is 480, shorter than the 550 of the other marksmen', () => {
+    const h = harness(lumen);
+    expect(h.a.stats.attackRange).toBe(480);
+    expect(harness(rex).a.stats.attackRange).toBe(550);
   });
 });

@@ -7,6 +7,8 @@ export interface BuyCtx {
   /** Inside the shop zone (see inShopZone). */
   inShop: boolean;
   dead: boolean;
+  /** Practice room: any place, no price. */
+  free?: boolean;
 }
 
 /** Vietnamese text for a refused buy / sell (ShopEvent.reason). */
@@ -47,10 +49,10 @@ export function usedSlots(items: readonly string[]): number {
 export function buyBlock(itemId: string, ctx: BuyCtx): ShopFailReason | null {
   const item = getItem(itemId);
   if (!item) return 'unknownItem';
-  if (!ctx.inShop && !ctx.dead) return 'range';
+  if (!ctx.inShop && !ctx.dead && !ctx.free) return 'range';
   if (item.passive && ctx.items.includes(itemId)) return 'duplicate';
   if (usedSlots(ctx.items) >= ITEM_SLOTS) return 'slots';
-  if (ctx.gold < item.cost) return 'gold';
+  if (ctx.gold < item.cost && !ctx.free) return 'gold';
   return null;
 }
 

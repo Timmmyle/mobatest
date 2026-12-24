@@ -15,11 +15,13 @@ import {
   type LobbyBotMsg,
   type LobbySetTeamMsg,
   type LobbyStartMsg,
+  type PracticeMsg,
   type ServerEvents,
   type Team,
 } from '@rift/shared';
 import { HERO_POS_TAG, HeroState, MatchState, ProjectileState, StatusState, UnitState, ZoneState } from '../schema';
 import {
+  PracticeMode,
   World,
   canMove,
   hasStatus,
@@ -80,6 +82,8 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   override maxMessagesPerSecond = 120;
 
   world!: World;
+  /** Practice room only (JoinOptions.practice). */
+  practice: PracticeMode | null = null;
   /** Last synced status signature per unit id (avoid rebuilding schema arrays every tick). */
   private statusSig = new Map<string, string>();
   /** Same for timed buffs. */
@@ -105,9 +109,9 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   override onCreate(options: MatchRoomOptions = {}): void {
     // A bot match belongs to the player who created it: keep it out of public matchmaking,
     // so "play online" (joinOrCreate) never lands in someone else's bot game.
-    if (options.fillBots === true || options.lobby === true) void this.setPrivate(true);
+    if (options.fillBots === true || options.lobby === true || options.practice === true) void this.setPrivate(true);
     // Custom room: a short code friends can type (joinById), and a lobby until the host starts.
-    const lobby = options.lobby === true;
+    const lobby = options.lobby === true && options.practice !== true;
     if (lobby) this.roomId = roomCode();
     const map = resolveMap(options.mapId);
     const seed =
@@ -116,8 +120,13 @@ export class MatchRoom extends Room<{ state: MatchState }> {
         : (Math.random() * 0xffffffff) >>> 0;
     this.world = new World({ map, seed, heroDefs: HEROES as Readonly<Record<string, HeroDef>> });
 
+    if (options.practice === true) {
+      this.maxClients = 1;
+      this.practice = new PracticeMode(this.world);
+    }
     this.applyBotOptions(options);
     this.state = new MatchState();
+    this.state.practice = this.practice !== null;
     this.state.phase = lobby ? 'lobby' : 'playing';
     this.state.mapId = map.id;
     this.patchRate = TICK_MS;
@@ -146,6 +155,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     this.onMessage(C2S.sell, (client, msg: unknown) => {
       this.world.enqueueSell(heroIdOf(client.sessionId), msg);
     });
+    this.onMessage(C2S.practice, (_client, msg: unknown) => this.onPractice(msg));
     if (DEV_COMMANDS_ENABLED) {
       this.onMessage(C2S.devTeleport, (client, msg: unknown) => {
         this.world.devTeleport(heroIdOf(client.sessionId), msg);
@@ -213,6 +223,11 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     const sim = this.world.addHero({ id: heroIdOf(client.sessionId), team, heroId, name, ...(heroClass ? { heroClass } : {}) });
     this.addHeroState(sim, client.sessionId, false);
     if (twin && !full) this.addBotHero(team); // same number of bots, with another hero
+    if (this.practice) {
+      const enemy = this.practice.start(sim, defaultEnemy(heroId));
+      this.addHeroState(enemy, '', true);
+      this.syncHero(this.state.heroes.get(sim.id)!, sim);
+    }
     this.rebalanceBots();
     client.view = new StateView();
     this.seen.set(client.sessionId, newSeen());
@@ -264,6 +279,21 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     }
     if (this.world.heroes.has(id)) this.botTakeOver(id);
     this.rebalanceBots();
+  }
+
+  // ── practice room ──
+
+  private onPractice(raw: unknown): void {
+    if (!this.practice || this.state.phase !== 'playing') return;
+    const msg = raw as PracticeMsg | null;
+    if (msg?.type === 'enemyHero') {
+      const enemy = typeof msg.heroId === 'string' ? this.practice.changeEnemy(msg.heroId, (id) => this.removeHeroEverywhere(id)) : null;
+      if (enemy) this.addHeroState(enemy, '', true);
+    } else {
+      this.practice.handle(raw);
+    }
+    this.state.practiceFight = this.practice.fight;
+    this.state.practiceMinions = this.practice.minions;
   }
 
   // ── custom room lobby ──
@@ -334,7 +364,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
   // ── bots (T6.1) ──
 
   private applyBotOptions(o: JoinOptions | undefined): void {
-    if (!o) return;
+    if (!o || this.practice) return;
     if (o.fillBots === true) this.botTarget = 'fill';
     else if (this.botTarget !== 'fill' && typeof o.bots === 'number' && Number.isFinite(o.bots) && o.bots > 0) {
       this.botTarget = Math.max(this.botTarget, Math.min(MAX_PLAYERS, Math.floor(o.bots)));
@@ -349,6 +379,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
 
   /** Adds / removes bots so that bots = wanted (capped by free seats), keeping teams balanced. */
   private rebalanceBots(): void {
+    if (this.practice) return; // its only other hero is the practice enemy
     if (this.botTarget === 0 && this.botCount() === 0) return;
     const humans = this.world.heroes.size - this.botCount();
     const free = Math.max(0, MAX_PLAYERS - humans);
@@ -462,6 +493,7 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     // once the ended state has been synced there is nothing left to do (step() is a no-op too)
     const wasEnded = this.world.phase === 'ended' && this.state.phase === 'ended';
     this.world.step();
+    this.practice?.afterStep();
     if (wasEnded) return;
     this.state.phase = this.world.phase;
     this.state.winner = this.world.winner;
@@ -773,6 +805,12 @@ export class MatchRoom extends Room<{ state: MatchState }> {
     const cost = (t: Team) => (this.playerHas(t, heroId) ? 1000 : 0) + counts[t] * 20 + players[t];
     return (open.length ? open : both).reduce((a, b) => (cost(b) < cost(a) ? b : a));
   }
+}
+
+/** First enemy of a practice room: Gorrum (a tank, takes a few hits), Aldric when the player is Gorrum. */
+function defaultEnemy(playerHeroId: string): string {
+  const id = playerHeroId === 'gorrum' ? 'aldric' : 'gorrum';
+  return HEROES[id] ? id : defaultHeroId(0);
 }
 
 /** Hero given to a player who picked none: rotates through HEROES (sorted ids). */

@@ -46,14 +46,24 @@ export const aldric: HeroDef = {
       id: 'aldric_2',
       slot: 2,
       name: 'Xung phong',
-      description: 'Lướt 300px theo hướng con trỏ rồi nhận một khiên nhỏ trong 2 giây.',
+      description: 'Chĩa kiếm lướt 300px theo hướng con trỏ, gây sát thương vật lý lên mọi kẻ địch trên đường, rồi nhận một khiên nhỏ trong 2 giây.',
       maxRank: 4,
       cooldownMs: [13000, 12000, 11000, 10000],
       targeting: 'direction',
       castRange: 300,
-      indicator: { shape: 'line', length: 300, width: 44 },
+      indicator: { shape: 'line', length: 300, width: 90 },
       actions: [
-        { kind: 'dash', to: 'aim', distance: 300, speed: 1200 },
+        {
+          kind: 'dash',
+          to: 'aim',
+          distance: 300,
+          speed: 1200,
+          hitRadius: 45,
+          filter: { team: 'enemy' },
+          onHitAlongPath: [
+            { type: 'damage', damageType: 'physical', amount: { base: [40, 65, 90, 115], adRatio: 0.6 } },
+          ],
+        },
         {
           kind: 'self',
           effects: [

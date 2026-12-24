@@ -4,7 +4,8 @@ import type { EntityView, HeroView } from '../net';
 import { teamColor } from './colors';
 import { DEPTH_GROUND, DEPTH_OVERLAY, tallDepth } from './depth';
 import type { MapView, Rect } from './mapRenderer';
-import { specOf, structureTexture } from './structures';
+import { envScale, envTexture } from './envArt';
+import { specOf, structureFile } from './structures';
 
 /** Show the tower range ring when the local hero is this close to an enemy tower (world px). */
 export const RING_SHOW_DISTANCE = 750;
@@ -28,7 +29,7 @@ interface Item {
 }
 
 /**
- * Towers and nexus drawn from `units` (kind tower / nexus): baked box sprite, hp bar, rubble when dead,
+ * Towers and nexus drawn from `units` (kind tower / nexus): drawn building, hp bar, ruin when dead,
  * shield mark when invulnerable, tower range ring + aim line toward the local hero. Bars/rings share two Graphics.
  */
 export class StructureLayer {
@@ -59,7 +60,7 @@ export class StructureLayer {
         const shadow = this.scene.add.graphics().setPosition(e.x, e.y).setDepth(DEPTH_GROUND);
         shadow.fillStyle(0x000000, 0.28);
         shadow.fillEllipse(spec.w * 0.12, spec.d * 0.15, spec.w * 1.25, spec.d * 1.05);
-        const img = this.scene.add.image(e.x, box.footY, structureTexture(this.scene, e.kind, team, false).key);
+        const img = this.scene.add.image(e.x, box.footY, envTexture(this.scene, structureFile(e.kind, e.team, false)) ?? '').setOrigin(0.5, 1).setScale(envScale);
         img.setDepth(tallDepth(box.footY));
         it = { img, shadow, occluder: { x0: box.x0, x1: box.x1, y0: box.y0, y1: box.y1, footY: box.footY }, occluding: false, dead: null, seen: true };
         this.items.set(e.id, it);
@@ -68,9 +69,7 @@ export class StructureLayer {
 
       if (it.dead !== e.dead) {
         it.dead = e.dead;
-        const t = structureTexture(this.scene, e.kind, team, e.dead);
-        it.img.setTexture(t.key).setOrigin(t.originX, t.originY);
-        it.img.setPosition(e.x, box.footY);
+        it.img.setTexture(envTexture(this.scene, structureFile(e.kind, e.team, e.dead)) ?? '').setOrigin(0.5, 1);
         it.shadow.setVisible(!e.dead);
         // The standing body hides the local hero silhouette; rubble does not.
         if (!e.dead && !it.occluding) {
@@ -99,9 +98,9 @@ export class StructureLayer {
       for (let q = 1; q < 4; q++) over.fillRect(bx + Math.round((bw * q) / 4), by, 1, bh);
 
       if (invuln) {
-        // Pulsing blue outline around the body + shield badge left of the bar.
+        // Pulsing blue ring around the foot + shield badge left of the bar.
         const pulse = 0.45 + Math.sin(now / 260) * 0.2;
-        over.lineStyle(3, 0x7dd3fc, pulse).strokeRect(box.x0 - 3, box.y0 - 3, spec.w + 6, spec.h + spec.d + 6);
+        ground.lineStyle(4, 0x7dd3fc, pulse).strokeEllipse(e.x, e.y, spec.w * 1.5, spec.d * 1.6);
         const sx = bx - 14;
         const sy = by + bh / 2;
         over.fillStyle(0x38bdf8, 1).fillPoints(

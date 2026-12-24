@@ -9,6 +9,7 @@
  *  - buy: unknown item, not enough gold, no free slot (ITEM_SLOTS), or the hero already owns an item
  *    with the same passive (passives never stack: an item with a passive is unique per hero);
  *  - sell: empty / invalid slot.
+ * Practice mode (World.practice): the player shops anywhere, pays nothing and gets no refund.
  * Sell refunds floor(cost × SELL_REFUND_RATIO) (`gold` event reason 'sell').
  *
  * Item effects: `stats` are flat bonuses and `passive.statMods` are conditional mods, both added by
@@ -56,10 +57,15 @@ export function itemPassives(hero: SimHero): PassiveDef[] {
 
 /** Shop zone: own nexus within SHOP_RADIUS or the own fountain. Dead heroes may always shop. */
 export function canShop(world: World, hero: SimHero): boolean {
-  if (hero.dead) return true;
+  if (hero.dead || freeShop(world, hero)) return true;
   const base = world.map.bases[hero.team];
   if (Math.hypot(hero.x - base.nexus.x, hero.y - base.nexus.y) <= SHOP_RADIUS) return true;
   return Math.hypot(hero.x - base.fountain.x, hero.y - base.fountain.y) <= FOUNTAIN_RADIUS;
+}
+
+/** Practice mode: no zone, no price (players only, a bot enemy plays by the normal rules). */
+function freeShop(world: World, hero: SimHero): boolean {
+  return world.practice && !world.bots.has(hero.id);
 }
 
 function freeSlot(hero: SimHero): number {
@@ -75,7 +81,7 @@ export function buyBlocker(world: World, hero: SimHero, itemId: string): ShopFai
   if (def.passive && hero.items.includes(def.id)) return 'duplicate';
   if (def.passive && itemPassives(hero).some((p) => p.id === def.passive!.id)) return 'duplicate';
   if (freeSlot(hero) < 0) return 'slots';
-  if (hero.gold < def.cost) return 'gold';
+  if (hero.gold < def.cost && !freeShop(world, hero)) return 'gold';
   return undefined;
 }
 
@@ -110,7 +116,7 @@ export function buyItem(world: World, hero: SimHero, itemId: string): boolean {
   if (reason) return reply(world, hero, 'buy', itemId, -1, reason);
   const def = getItem(itemId)!;
   const slot = freeSlot(hero);
-  hero.gold -= def.cost;
+  if (!freeShop(world, hero)) hero.gold -= def.cost;
   hero.items[slot] = def.id;
   addItemHooks(hero, def);
   return reply(world, hero, 'buy', def.id, slot);
@@ -124,7 +130,7 @@ export function sellItem(world: World, hero: SimHero, slot: number): boolean {
   if (!def) return reply(world, hero, 'sell', id, slot, 'emptySlot');
   hero.items[slot] = '';
   removeItemHooks(hero, def);
-  grantGold(world, hero, sellRefund(def), 'sell');
+  if (!freeShop(world, hero)) grantGold(world, hero, sellRefund(def), 'sell');
   return reply(world, hero, 'sell', def.id, slot);
 }
 

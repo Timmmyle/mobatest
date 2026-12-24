@@ -7,6 +7,7 @@ import type {
   AttackMsg,
   CastMsg,
   JoinOptions,
+  PracticeMsg,
   ServerEvents,
   SkillSlot,
   StatusType,
@@ -190,6 +191,8 @@ export interface Snapshot {
   phase: 'waiting' | 'lobby' | 'heroSelect' | 'playing' | 'ended';
   /** Custom room: sessionId of the host ('' in other rooms). */
   hostId?: string;
+  /** Practice room: its switches (absent in every other room). */
+  practice?: { fight: boolean; minions: boolean };
   winner: Team | '';
   local: HeroView | null;
   /** Heroes this client can see. Enemies the server hides (fog, bush, stealth) are absent: see `roster`. */
@@ -231,6 +234,8 @@ export interface GameNet {
   selectHero(heroId: string): void;
   /** Custom room lobby actions (only Colyseus rooms have a lobby; fakes may omit it). */
   lobby?(action: LobbyAction): void;
+  /** Practice room controls. */
+  practice?(msg: PracticeMsg): void;
 
   /** Subscribe to a server event. Returns an unsubscribe function. */
   on<K extends keyof ServerEvents>(type: K, cb: (event: ServerEvents[K]) => void): () => void;

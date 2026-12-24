@@ -179,6 +179,10 @@ export const MatchState = schema(
     mapId: t.string().default(''),
     /** Projectiles in flight keyed by id (T2.1). */
     projectiles: t.map(ProjectileState).view(),
+    /** Practice room, and its switches: the enemy fights back, minion waves are on. */
+    practice: t.boolean().default(false),
+    practiceFight: t.boolean().default(false),
+    practiceMinions: t.boolean().default(false),
   },
   'MatchState',
 );

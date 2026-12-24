@@ -23,7 +23,7 @@ import type { World } from '../World';
 
 /** Adds XP (dead heroes too) and applies every level gained. */
 export function grantXp(world: World, hero: SimHero, amount: number): void {
-  if (amount <= 0) return;
+  if (amount <= 0 || world.practice) return; // practice: levels are chosen
   hero.xp += amount;
   const target = levelFromXp(hero.xp);
   while (hero.level < target) world.setLevel(hero, hero.level + 1, { keepXp: true });

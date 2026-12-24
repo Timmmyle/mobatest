@@ -17,6 +17,7 @@ describe('castSoundFor', () => {
     expect(castSoundFor({ fx: 'lionRoar', kind: 'circle' })).toBe('castRoar');
     expect(castSoundFor({ fx: 'iceArrow', kind: 'projectile' })).toBe('castIce');
     expect(castSoundFor({ fx: 'blizzard', kind: 'zone' })).toBe('castIce');
+    expect(castSoundFor({ fx: 'sonicBullet', kind: 'projectile' })).toBe('castBoom');
     expect(castSoundFor({ fx: 'machineGun', kind: 'projectile' })).toBe('castGun');
     expect(castSoundFor({ fx: 'grenade', kind: 'circle' })).toBe('castBoom');
     expect(castSoundFor({ fx: 'grenade', kind: 'projectile' })).toBe('castDash');

@@ -127,8 +127,10 @@ export const BOT_RECALL_QUIET_MS = 1500;
 export const BOT_SHOP_INTERVAL_MS = 500;
 /** With full slots a bot replaces its cheapest non-boots item by one costing at least this many times more. */
 export const BOT_UPGRADE_RATIO = 1.5;
-/** Channel with live aim (Rex 3): the bot aims at the nearest enemy hero within this edge distance (px). */
-export const BOT_CHANNEL_AIM_RANGE = 900;
+/** Channel with live aim (Rex 3, Lumen 3): the bot aims at the nearest enemy hero within this edge distance (px). */
+export const BOT_CHANNEL_AIM_RANGE = 2000;
+/** Bots start a channelled skill only on heroes this close, whatever its range: farther ones walk out of the way. */
+export const BOT_CHANNEL_CAST_RANGE = 1600;
 /** Jungle farming (bots): a camp is taken only if the estimated damage taken leaves at least this HP fraction. */
 export const BOT_CAMP_HP_RESERVE = 0.3;
 /** After a leash reset (or giving up) a bot ignores that camp for this long (ms). */

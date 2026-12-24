@@ -6,6 +6,8 @@ import type { GameNet, JoinMatch } from '../net';
 import { httpBaseOf, serverUrl, waitForServer } from '../net';
 import { FakeGameNet } from '../dev/fakeNet';
 import { useUiCamera, viewSize } from '../render/display';
+import { preloadEnv } from '../render/envArt';
+import { preloadRigs } from '../render/heroRig';
 import { DEV_MAP } from '../dev/fakeMap';
 import { audio } from '../audio';
 import { parseDevJoin, shouldSkipMenu } from './launch';
@@ -42,6 +44,11 @@ export class BootScene extends Phaser.Scene {
   private closeWait(): void {
     this.wait?.destroy();
     this.wait = null;
+  }
+
+  preload(): void {
+    preloadRigs(this);
+    preloadEnv(this);
   }
 
   create(): void {

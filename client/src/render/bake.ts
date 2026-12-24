@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { shade, css } from './colors';
+import { artTexture } from './heroRig';
 
 function canvasTex(scene: Phaser.Scene, key: string, w: number, h: number): CanvasRenderingContext2D | null {
   if (scene.textures.exists(key)) return null;
@@ -229,8 +230,26 @@ function drawEmblem(ctx: CanvasRenderingContext2D, id: string, x: number, y: num
   }
 }
 
+/** The servant's own picture (64x64 canvas, soles on row 60), cut to its size at hero scale. */
+function drawnSkeleton(scene: Phaser.Scene, art: string): BodyTex {
+  const w = 24 * 1.5;
+  const h = 28 * 1.5;
+  const key = 'skeleton-art';
+  const ctx = canvasTex(scene, key, w + PAD * 2, h + PAD * 2);
+  if (ctx) {
+    const src = scene.textures.get(art).getSourceImage() as HTMLCanvasElement;
+    const k = src.width / 64;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(src, 20 * k, 33 * k, 24 * k, 28 * k, PAD, PAD, w, h);
+    refresh(scene, key);
+  }
+  return { key, w: w + PAD * 2, h: h + PAD * 2, drawn: true };
+}
+
 /** Mor'Ghul's skeleton servant: bone-white body, ribs, skull face and a green soul spark. Feet at bottom-center. */
 export function skeletonTexture(scene: Phaser.Scene, w: number, h: number, team: number): BodyTex {
+  const art = artTexture(scene, 'morghul', 'skeleton');
+  if (art) return drawnSkeleton(scene, art);
   const key = `skeleton-${Math.round(w)}-${Math.round(h)}-${team}`;
   const W = w + PAD * 2;
   const H = h + PAD * 2;
@@ -274,7 +293,7 @@ export function skeletonTexture(scene: Phaser.Scene, w: number, h: number, team:
   return { key, w: W, h: H };
 }
 
-export interface BodyTex { key: string; w: number; h: number }
+export interface BodyTex { key: string; w: number; h: number; /** One finished picture instead of a baked box. */ drawn?: boolean }
 
 /** Standing rounded body (feet at bottom-center). `mode`: normal with letter, 'flash' red, 'lock' red outline. */
 export function bodyTexture(

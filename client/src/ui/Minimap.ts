@@ -40,7 +40,7 @@ export class Minimap {
       for (let r = 0; r < map.rows; r++) {
         for (let c = 0; c < map.cols; c++) {
           const ch = map.tiles[r]?.[c] ?? '#';
-          ctx.fillStyle = (TILE_COLORS[ch] ?? TILE_COLORS['#']!)[0];
+          ctx.fillStyle = TILE_COLORS[ch] ?? TILE_COLORS['#']!;
           ctx.fillRect(c, r, 1, 1);
         }
       }

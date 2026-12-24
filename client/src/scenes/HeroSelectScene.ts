@@ -24,6 +24,7 @@ const MODE_TEXT: Record<PlayMode, string> = {
   bots: 'Chơi với bot (bot lấp chỗ trống)',
   online: 'Chơi online (phòng chung, không bot)',
   room: 'Chơi cùng bạn (phòng riêng, có thể thêm bot)',
+  practice: 'Huấn luyện 1 đấu 1 (đồ miễn phí, chọn cấp trong trận)',
 };
 
 /** Join options of a custom room: join the friend's room by code, or create a new one (lobby). */
@@ -107,6 +108,7 @@ export class HeroSelectScene extends Phaser.Scene {
       heroId: this.selected,
       ...(this.team === 'auto' ? {} : { team: this.team as Team }),
       ...(this.mode === 'bots' ? { fillBots: true } : {}),
+      ...(this.mode === 'practice' ? { practice: true } : {}),
       ...(this.mode === 'room' ? roomJoin(this.registry.get('roomCode') as string | undefined) : {}),
     };
     this.registry.set('join', join);

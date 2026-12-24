@@ -133,7 +133,9 @@ export class World {
   /** Jungle camps (M4). */
   readonly camps: SimCamp[] = [];
   /** Minion waves (M5): teams that spawn waves (empty = disabled), next wave time, waves spawned. */
-  readonly minionTeams: readonly Team[];
+  minionTeams: readonly Team[];
+  /** Practice mode (sim/practice.ts): free shop for the player, no XP. */
+  practice = false;
   nextWaveAt = MINION_FIRST_WAVE_MS;
   waveCount = 0;
   /** Server-side hero bots by hero id (they send commands through the same enqueue* API as players). */
@@ -265,6 +267,14 @@ export class World {
 
   get minionsEnabled(): boolean {
     return this.minionTeams.length > 0;
+  }
+
+  /** Practice mode: starts waves for both teams (first one right away) or stops them and clears the lanes. */
+  setMinions(on: boolean): void {
+    if (on === this.minionsEnabled) return;
+    this.minionTeams = on ? ['blue', 'red'] : [];
+    if (on) this.nextWaveAt = this.timeMs;
+    else for (const n of [...this.npcs.values()]) if (n.minion) this.npcs.delete(n.id);
   }
 
   /**

@@ -4,10 +4,11 @@ import type { EntityView, GameNet } from '../net';
 import { drawMap, type MapView } from '../render/mapRenderer';
 import { StructureLayer } from '../render/structureRenderer';
 import { WorldFx } from '../render/worldFx';
+import { travelTime } from '../render/rigPose';
 import { EntityLayer, bodyBox } from '../render/entityRenderer';
 import { ProjectileLayer } from '../render/projectileRenderer';
 import { DamageNumbers } from '../render/floatText';
-import { attackTargetOf, frame } from '../render/frameState';
+import { aimState, attackTargetOf, frame } from '../render/frameState';
 import { visibleLock } from '../render/fxLogic';
 import { display, snapScroll } from '../render/display';
 import { FogLayer } from '../render/fogLayer';
@@ -121,6 +122,7 @@ export class GameScene extends Phaser.Scene {
         this.numbers.spawn(ev);
         this.layer.flash(ev.targetId);
       }),
+      this.net.on('castFx', (ev) => { if (ev.slot !== 0) this.layer.onCast(ev.casterId, ev.slot, travelTime(ev), ev.kind === 'channel'); }),
       this.net.on('death', (ev) => {
         if (ev.unitKind === 'minion') this.layer.onMinionDeath(ev.unitId);
       }),
@@ -168,6 +170,9 @@ export class GameScene extends Phaser.Scene {
     const visibleIds = new Set(all.map((x) => x.id));
     // The locked target vanished (fog / bush / stealth): drop the lock instead of chasing a ghost.
     if (this.lockWatch.shouldDrop(attackTargetOf(snap.local), visibleIds, this.time.now)) this.net.stopAttack();
+    aimState.slot = this.skillInput.aiming ?? 0;
+    aimState.x = this.input2.aim.x;
+    aimState.y = this.input2.aim.y;
     this.layer.sync(all, snap.timeMs, visibleLock(attackTargetOf(snap.local), visibleIds), { myTeam: myTeam ?? null, localId: snap.local?.id ?? '', lastHitDmg: lastHitDamage(snap.local) });
     this.structures.sync(snap.units, snap.timeMs, myTeam ?? null, snap.local);
     this.projectiles.sync(snap);

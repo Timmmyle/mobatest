@@ -4,6 +4,7 @@ import { ITEMS, ITEM_SLOTS, getItem, type MapDef } from '@rift/shared';
 import type { GameNet, HeroView } from '../net';
 import { audio } from '../audio';
 import { uiState } from '../input/castSettings';
+import { frame } from '../render/frameState';
 import { defOf } from '../render/heroInfo';
 import { PAL, FONT, makeButton, type ButtonHandle } from './widgets';
 import { SHOP_SHORT_TEXT, buyBlock, inShopZone, itemStatLines, parseIcon, sellValue, suitsClass } from './shopLogic';
@@ -166,12 +167,13 @@ export class ShopPanel {
     this.msgText?.setAlpha(age >= 0 && age < 2500 ? 1 : 0);
     if (!hero) return;
     const inShop = inShopZone(hero.x, hero.y, this.map, hero.team as 'blue' | 'red');
+    const free = !!frame.snap?.practice;
     const key = `${Math.floor(hero.gold)}|${hero.items.join(',')}|${inShop ? 1 : 0}|${hero.dead ? 1 : 0}`;
     if (key === this.lastKey) return;
     this.lastKey = key;
-    this.goldText?.setText(`Vàng: ${Math.floor(hero.gold)}`);
-    this.zoneText?.setText(hero.dead ? 'Đang chờ hồi sinh: mua được ở mọi nơi' : inShop ? 'Bạn đang ở khu cửa hàng' : 'Về gần nhà chính / suối để mua (B)');
-    const ctx = { gold: hero.gold, items: hero.items, inShop, dead: hero.dead };
+    this.goldText?.setText(free ? 'Miễn phí' : `Vàng: ${Math.floor(hero.gold)}`);
+    this.zoneText?.setText(free ? 'Huấn luyện: mua ở mọi nơi' : hero.dead ? 'Đang chờ hồi sinh: mua được ở mọi nơi' : inShop ? 'Bạn đang ở khu cửa hàng' : 'Về gần nhà chính / suối để mua (B)');
+    const ctx = { gold: hero.gold, items: hero.items, inShop, dead: hero.dead, free };
     for (const r of this.rows) {
       const block = buyBlock(r.id, ctx);
       const text = block ? SHOP_SHORT_TEXT[block] : 'Mua';
@@ -191,7 +193,7 @@ export class ShopPanel {
         sl.box.setFillStyle(ic.color);
         sl.letter.setText(ic.letter);
         sl.name.setText(item ? item.name : '(trống)').setColor(item ? '#f3f4f6' : PAL.dim);
-        sl.btn.setLabel(item ? `Bán +${sellValue(id)}` : 'Bán');
+        sl.btn.setLabel(!item ? 'Bán' : free ? 'Bỏ ra' : `Bán +${sellValue(id)}`);
       }
       sl.btn.setEnabled(id !== '');
     }

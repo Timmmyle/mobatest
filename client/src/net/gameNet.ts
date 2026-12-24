@@ -21,6 +21,7 @@ import {
   type InputMsg,
   type JoinOptions,
   type MapDef,
+  type PracticeMsg,
   type ServerEvents,
   type SkillSlot,
   type Team,
@@ -185,6 +186,7 @@ export class NetCore {
       zones: f.zones,
       mapId: f.mapId,
       hostId: f.hostId ?? '',
+      ...(f.practice ? { practice: f.practice } : {}),
       projectiles,
       roster: f.roster ?? [],
     };
@@ -313,6 +315,9 @@ class ColyseusGameNet implements GameNet {
   }
   selectHero(heroId: string): void {
     this.send(C2S.selectHero, { heroId });
+  }
+  practice(msg: PracticeMsg): void {
+    this.send(C2S.practice, msg);
   }
   lobby(action: LobbyAction): void {
     switch (action.type) {

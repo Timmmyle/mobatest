@@ -1,4 +1,4 @@
-import { getHero, getItem, ITEM_SLOTS, RECALL_MS, SELL_REFUND_RATIO, SKILL_MAX_RANK, type AttackMsg, type CastMsg, type ServerEvents, type SkillAction, type SkillSlot, type Team, type Vec2, type MapDef, type SkillDef, type EffectDef } from '@rift/shared';
+import { buildCollisionGrid, moveCircle, resolveCircle, getHero, getItem, ITEM_SLOTS, RECALL_MS, SELL_REFUND_RATIO, SKILL_MAX_RANK, type AttackMsg, type CastMsg, type ServerEvents, type SkillAction, type SkillSlot, type Team, type Vec2, type MapDef, type CollisionGrid, type SkillDef, type EffectDef } from '@rift/shared';
 import type { ConnState, EntityView, GameNet, HeroView, RosterEntry, Snapshot, StatusView, ZoneView } from '../net';
 import { inShopZone } from '../ui/shopLogic';
 import { cooldownAt } from '../ui/skillText';
@@ -58,6 +58,7 @@ export class FakeGameNet implements GameNet {
   private conn: ConnState = 'connected';
   private readonly connListeners = new Set<(s: ConnState) => void>();
   private readonly map: MapDef;
+  private readonly grid: CollisionGrid;
   /** Same dev hooks the real net will expose in dev builds. */
   readonly dev = {
     teleport: (x: number, y: number): void => { this.me.x = x; this.me.y = y; },
@@ -70,6 +71,7 @@ export class FakeGameNet implements GameNet {
 
   constructor(map: MapDef, heroId = 'aldric') {
     this.map = map;
+    this.grid = buildCollisionGrid(map);
     const spawn = map.bases.blue.heroSpawns[0] ?? { x: 300, y: 300 };
     this.me = blankHero('me', heroId, getHero(heroId)?.name ?? 'Player', 'blue', spawn.x, spawn.y, true);
     this.me.level = 3;
@@ -189,8 +191,7 @@ export class FakeGameNet implements GameNet {
     const d = Math.hypot(dx, dy);
     me.facing = Math.atan2(dy, dx);
     if (d > ATTACK_RANGE) {
-      me.x += (dx / d) * SPEED * dt;
-      me.y += (dy / d) * SPEED * dt;
+      this.walk(me, (dx / d) * SPEED * dt, (dy / d) * SPEED * dt, 16);
     } else if (timeMs >= this.nextAttackAt) {
       this.nextAttackAt = timeMs + ATTACK_EVERY_MS;
       me.attackingAt = timeMs;
@@ -231,6 +232,26 @@ export class FakeGameNet implements GameNet {
     for (const b of this.bots) b.h.statuses = b.h.statuses.filter((s) => s.endsAt > timeMs);
   }
 
+  /** Same wall collision as the server. */
+  private walk(u: Vec2, dx: number, dy: number, radius: number): void {
+    const p = moveCircle(this.grid, u, dx, dy, radius);
+    u.x = p.x;
+    u.y = p.y;
+  }
+
+  /** Walks a scripted unit towards its place on its circle; a wall in between holds it back. */
+  private follow(u: Vec2, x: number, y: number, radius: number, dt: number): void {
+    if (u.x === 0 && u.y === 0) {
+      const p = resolveCircle(this.grid, x, y, radius);
+      u.x = p.x;
+      u.y = p.y;
+      return;
+    }
+    const d = Math.hypot(x - u.x, y - u.y);
+    const step = Math.min(d, SPEED * dt);
+    if (d > 0) this.walk(u, ((x - u.x) / d) * step, ((y - u.y) / d) * step, radius);
+  }
+
   snapshot(): Snapshot {
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.last) / 1000);
@@ -240,18 +261,15 @@ export class FakeGameNet implements GameNet {
     if (this.me.recallEndsAt && (this.me.dead || this.move.x !== 0 || this.move.y !== 0 || this.lockedId !== '')) this.cancelRecall();
     else if (this.me.recallEndsAt && timeMs >= this.me.recallEndsAt) this.finishRecall();
     if (!this.me.dead) {
-      this.me.x += this.move.x * SPEED * dt;
-      this.me.y += this.move.y * SPEED * dt;
+      this.walk(this.me, this.move.x * SPEED * dt, this.move.y * SPEED * dt, 16);
     }
     for (const b of this.bots) {
-      b.h.x = b.cx + Math.cos(t * b.w + b.phase) * b.r;
-      b.h.y = b.cy + Math.sin(t * b.w + b.phase) * b.r;
+      this.follow(b.h, b.cx + Math.cos(t * b.w + b.phase) * b.r, b.cy + Math.sin(t * b.w + b.phase) * b.r, 16, dt);
       b.h.facing = t * b.w + b.phase + Math.PI / 2;
       if (Math.floor(t / 2 + b.phase) !== Math.floor((t - dt) / 2 + b.phase)) b.h.attackingAt = timeMs;
     }
     for (const m of this.minions) {
-      m.e.x = m.cx + Math.cos(t * m.w) * m.r;
-      m.e.y = m.cy + Math.sin(t * m.w) * m.r;
+      this.follow(m.e, m.cx + Math.cos(t * m.w) * m.r, m.cy + Math.sin(t * m.w) * m.r, 9, dt);
       m.e.facing = t * m.w + Math.PI / 2;
       if (Math.floor(t / 1.5 + m.w * 5) !== Math.floor((t - dt) / 1.5 + m.w * 5)) m.e.attackingAt = timeMs;
     }
@@ -426,6 +444,14 @@ export class FakeGameNet implements GameNet {
             me.channelUntil = this.now() + a.durationMs;
             // Fake tracers for projectile ticks (about 8 per second).
             const shot = (a.onTick ?? []).find((x) => x.kind === 'projectile');
+            const last = (a.onComplete ?? []).find((x) => x.kind === 'projectile');
+            if (last && last.kind === 'projectile') {
+              this.pending.push({ at: this.now() + a.durationMs, run: () => {
+                const o = { x: me.x, y: me.y };
+                this.fxProjectiles.push({ id: `fp${this.nextId++}`, ownerId: 'me', team: 'blue', x: o.x, y: o.y, angle: ang, radius: last.radius, fx: id, vx: dir.x * last.speed, vy: dir.y * last.speed, until: this.now() + (last.range / last.speed) * 1000 });
+                this.emit('castFx', { casterId: 'me', skillId: id, slot, kind: 'projectile', fx: last.fx, from: o, to: { x: o.x + dir.x * 100, y: o.y + dir.y * 100 }, speed: last.speed });
+              } });
+            }
             if (shot && shot.kind === 'projectile') {
               for (let k = 1; k * 120 < a.durationMs; k++) {
                 this.pending.push({ at: this.now() + k * 120, run: () => {

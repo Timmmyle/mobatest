@@ -37,7 +37,7 @@ export const FX_THEME: Readonly<Record<string, FxTheme>> = {
   blizzard: mk(0x7dd3fc, 0xffffff),
   scatterShot: mk(0xfbbf24, 0xffffff),
   grenade: mk(0xf97316, 0xfde047),
-  machineGun: mk(0xfbbf24, 0xffffff),
+  sonicBullet: mk(0xf97316, 0xfde047),
   // new heroes
   grappleHook: mk(0x94a3b8, 0x67e8f9),
   energyShield: mk(0x22d3ee, 0xcffafe),

@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { ITEM_SLOTS, getItem, type MapDef } from '@rift/shared';
 import type { HeroView } from '../net';
 import { uiState } from '../input/castSettings';
+import { frame } from '../render/frameState';
 import { FONT } from './widgets';
 import { inShopZone, itemStatLines, parseIcon, sellValue } from './shopLogic';
 
@@ -77,7 +78,8 @@ export class ItemBar {
     const cy = h - 14 - SLOT / 2;
     const now = this.scene.time.now;
     const inShop = inShopZone(me.x, me.y, this.map, me.team as 'blue' | 'red');
-    const canShop = inShop || me.dead;
+    const free = !!frame.snap?.practice;
+    const canShop = inShop || me.dead || free;
     const pulse = 0.55 + Math.sin(now / 220) * 0.25;
 
     for (let i = 0; i < ITEM_SLOTS; i++) {
@@ -96,7 +98,7 @@ export class ItemBar {
     if (canShop) g.lineStyle(2, 0x4ade80, pulse).strokeRect(bx0 - 2, cy - SLOT / 2 - 4, barW + 4, SLOT + 8);
     this.hint
       .setPosition(x0, cy - SLOT / 2 - 7)
-      .setText(me.dead ? '[P] Cửa hàng (mua mọi nơi)' : inShop ? '[P] Có thể mua!' : '[P] Cửa hàng')
+      .setText(free ? '[P] Đồ miễn phí' : me.dead ? '[P] Cửa hàng (mua mọi nơi)' : inShop ? '[P] Có thể mua!' : '[P] Cửa hàng')
       .setColor(canShop ? '#4ade80' : '#9ca3af');
 
     const age = now - this.msgAt;
@@ -108,7 +110,7 @@ export class ItemBar {
     if (hi) {
       const lines = [hi.name, ...itemStatLines(hi)];
       if (hi.passive) lines.push(`${hi.passive.name}: ${hi.passive.description}`);
-      lines.push(`Bán được ${sellValue(hid)} vàng`);
+      if (!free) lines.push(`Bán được ${sellValue(hid)} vàng`);
       this.tip.setVisible(true).setText(lines.join('\n')).setPosition(Math.min(x0, w - 260), cy - SLOT / 2 - 40);
     } else {
       this.tip.setVisible(false);

@@ -10,6 +10,8 @@ export const lumen: HeroDef = {
   difficulty: 'hard',
   spriteSize: 32,
   collisionRadius: 20,
+  // shorter reach than the other marksmen (550 -> 480): long beams and team buffs make up for it
+  statOverrides: { attackRange: -70 },
   basicAttack: { type: 'ranged', projectileSpeed: 1600, windupMs: 250 },
   passive: {
     id: 'lumen_p',

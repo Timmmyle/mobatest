@@ -8,6 +8,9 @@ import { heroColor } from './heroInfo';
 import { smokePuff } from './smoke';
 import { themeFor, type FxTheme } from './fxTheme';
 import { delayHitFx, skillRefById } from './skillLogic';
+import { FireWall } from './fireWall';
+import { artScale, artTexture } from './heroRig';
+import { RIGS } from './rigPose';
 import { paintZone, ANIMATED_ZONES } from './zonePaint';
 
 const ENEMY_RED = 0xef4444;
@@ -54,7 +57,7 @@ interface Transient {
  */
 export class SkillFxLayer {
   private readonly live: Transient[] = [];
-  private readonly zones = new Map<string, { g: Phaser.GameObjects.Graphics; seen: boolean; z: ZoneView; born: number; last: number }>();
+  private readonly zones = new Map<string, { g: Phaser.GameObjects.Graphics; seen: boolean; z: ZoneView; born: number; last: number; wall: FireWall | null; art: Phaser.GameObjects.Image | null }>();
   private readonly off: () => void;
 
   constructor(private readonly scene: Phaser.Scene, net: GameNet) {
@@ -296,15 +299,9 @@ export class SkillFxLayer {
         if (ev.kind !== 'circle') return false; // launch = generic muzzle flash; the blast is the circle event
         this.fxGrenadeBlast(D, to, ev.radius ?? 180);
         return true;
-      case 'machineGun': {
-        // Tiny muzzle spark (fires ~10x/s while channeling).
-        const g = this.gfx(D + 0.2);
-        g.fillStyle(0xfde047, 0.95).fillCircle(0, 0, 7);
-        g.fillStyle(0xffffff, 1).fillCircle(0, 0, 3.5);
-        g.setPosition(from.x, from.y);
-        this.add([g], 90, (k) => g.setAlpha(1 - k));
+      case 'sonicBullet':
+        this.fxSonicShot(D, from, to);
         return true;
-      }
       case 'stoneSkin':
         this.fxStoneRing(D, from, ev.radius ?? 300);
         return true;
@@ -507,6 +504,20 @@ export class SkillFxLayer {
     }
     g.setPosition(c.x, c.y);
     this.add([g], 260, (k) => g.setAlpha(1 - k));
+  }
+
+  /** Rex 3 shot: long muzzle flame and a puff of powder smoke, like an old rifle. */
+  private fxSonicShot(D: number, from: Vec2, to: Vec2): void {
+    const ang = Math.atan2(to.y - from.y, to.x - from.x);
+    const g = this.gfx(D + 0.2);
+    g.setPosition(from.x, from.y - 20).setRotation(ang);
+    this.add([g], 420, (k) => {
+      g.clear();
+      const o = 1 - k;
+      g.fillStyle(0xf97316, 0.8 * o).fillTriangle(20, -18 * o, 20, 18 * o, 60 + 90 * k, 0);
+      g.fillStyle(0xfef08a, o).fillTriangle(20, -10 * o, 20, 10 * o, 45 + 60 * k, 0);
+      for (let i = 0; i < 6; i++) g.fillStyle(i % 2 ? 0xd6d3d1 : 0xa8a29e, 0.55 * o).fillCircle(26 + i * 9 + 30 * k, (i % 3 - 1) * (8 + 22 * k), 6 + 12 * k);
+    });
   }
 
   /** Rex 2 blast: fire burst, shock ring and outward push arrows. */
@@ -983,6 +994,12 @@ export class SkillFxLayer {
     for (let i = 0; i < 3; i++) g.beginPath().arc(0, 0, r * (0.35 + i * 0.22), i * 2.1, i * 2.1 + 1.6, false).strokePath();
   }
 
+  /** Ion 2: the trap itself, lying in the middle of its ring. */
+  private trapArt(): Phaser.GameObjects.Image | null {
+    const key = artTexture(this.scene, 'ion', 'trap');
+    return key ? this.scene.add.image(0, 0, key).setScale(artScale(RIGS.ion!.scale * 1.4)).setDepth(DEPTH_GROUND + 0.15) : null;
+  }
+
   private drawZone(g: Phaser.GameObjects.Graphics, z: ZoneView, now: number): void {
     const { fill, stroke } = fxColors(z.ownerId);
     const team = z.team;
@@ -1013,12 +1030,17 @@ export class SkillFxLayer {
     for (const z of snap.zones) {
       let it = this.zones.get(z.id);
       if (!it) {
-        it = { g: this.gfx(DEPTH_GROUND + 0.1), seen: true, z, born: now, last: now };
-        this.drawZone(it.g, z, now);
+        const wall = z.fx === 'firewall' && z.shape === 'rect' ? FireWall.create(this.scene, z, now) : null;
+        it = { g: this.gfx(DEPTH_GROUND + 0.1), seen: true, z, born: now, last: now, wall, art: z.fx === 'trapSnare' ? this.trapArt() : null };
+        if (!wall) this.drawZone(it.g, z, now);
         this.zones.set(z.id, it);
       }
       it.seen = true;
       it.z = z;
+      if (it.wall) {
+        it.wall.update(now, Math.min(1, Math.max(0, (z.endsAt - snap.timeMs) / ZONE_FADE_MS)));
+        continue;
+      }
       if (ANIMATED_ZONES.has(z.fx ?? '') && now - it.last > 66) {
         it.last = now;
         this.drawZone(it.g, z, now);
@@ -1030,10 +1052,13 @@ export class SkillFxLayer {
       // Pop-in: new zones scale up quickly so the cast is noticed.
       const age = Math.min(1, (now - it.born) / 220);
       it.g.setScale(0.55 + 0.45 * age);
+      it.art?.setPosition(Math.round(z.x), Math.round(z.y)).setAlpha(fade * age);
     }
     for (const [id, it] of this.zones) {
       if (!it.seen) {
         it.g.destroy();
+        it.wall?.destroy();
+        it.art?.destroy();
         this.zones.delete(id);
       }
     }
@@ -1052,7 +1077,11 @@ export class SkillFxLayer {
   destroy(): void {
     this.off();
     for (const t of this.live) for (const o of t.objs) o.destroy();
-    for (const it of this.zones.values()) it.g.destroy();
+    for (const it of this.zones.values()) {
+      it.g.destroy();
+      it.wall?.destroy();
+      it.art?.destroy();
+    }
     this.live.length = 0;
     this.zones.clear();
   }

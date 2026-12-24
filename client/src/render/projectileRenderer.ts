@@ -4,21 +4,39 @@ import { projectilesOf, type ProjectileLike } from './frameState';
 import { teamColor, shade } from './colors';
 import { tallDepth } from './depth';
 import { fxColors, isSkillFx } from './skillFx';
+import { envScale, envTexture } from './envArt';
+import { artScale, artTexture } from './heroRig';
+import { RIGS } from './rigPose';
 import { projectileFxName } from './fxLogic';
 
 /** Height above the ground at which projectiles fly (world px). */
 const FLY_H = 24;
 
+/** Drawn shots: hero, file and size. Basic attacks go by the shooter, skills by their fx name. */
+interface ShotArt { hero: string; file: string; size: number }
+const BASIC_ART: Readonly<Record<string, ShotArt>> = {
+  elara: { hero: 'elara', file: 'arrow', size: 1 },
+  nguyetco: { hero: 'nguyetco', file: 'ice_shard', size: 0.9 },
+  rex: { hero: 'rex', file: 'bullet', size: 1.3 },
+  morghul: { hero: 'morghul', file: 'soul', size: 1.2 },
+  lumen: { hero: 'lumen', file: 'light_bolt', size: 1.2 },
+};
+const SKILL_ART: Readonly<Record<string, ShotArt>> = {
+  javelin: { hero: 'ragna', file: 'javelin', size: 1.3 },
+  iceArrow: { hero: 'nguyetco', file: 'ice_shard', size: 1.8 },
+  sonicBullet: { hero: 'rex', file: 'sonic', size: 1.3 },
+  grappleHook: { hero: 'atlas7', file: 'hook', size: 1.3 },
+};
+
 /** Orb + trail drawn 24px above the ground with a small ground shadow. Pooled by projectile id. */
 export class ProjectileLayer {
-  private readonly items = new Map<string, { g: Phaser.GameObjects.Graphics; spin: Phaser.GameObjects.Graphics | null; rate: number; seen: boolean; chain?: Phaser.GameObjects.Graphics; ownerId?: string }>();
+  private readonly items = new Map<string, { g: Phaser.GameObjects.Graphics; spin: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image | null; rate: number; seen: boolean; chain?: Phaser.GameObjects.Graphics; ownerId?: string }>();
 
   constructor(private readonly scene: Phaser.Scene) {}
 
   /** Spinning skill projectiles (rock, dart): static shadow/trail in `g`, rotating body in a second graphics. */
-  private createSpinner(p: ProjectileLike, name: string): { g: Phaser.GameObjects.Graphics; spin: Phaser.GameObjects.Graphics; rate: number } {
+  private createSpinner(p: ProjectileLike, name: string): { g: Phaser.GameObjects.Graphics; spin: Phaser.GameObjects.Graphics | Phaser.GameObjects.Image; rate: number } {
     const g = this.scene.add.graphics();
-    const spin = this.scene.add.graphics();
     const dx = Math.cos(p.angle);
     const dy = Math.sin(p.angle);
     const rock = name === 'rockThrow';
@@ -29,6 +47,13 @@ export class ProjectileLayer {
     for (let i = 4; i >= 1; i--) {
       g.fillStyle(trail, 0.1 + (4 - i) * 0.05).fillCircle(-dx * i * r * 0.8, -FLY_H - dy * i * r * 0.8, r * (rock ? 0.8 : 0.35) * (1 - i * 0.14));
     }
+    const art = rock ? artTexture(this.scene, 'gorrum', 'rock') : null;
+    if (art) return { g, spin: this.scene.add.image(0, 0, art).setScale(artScale(RIGS.gorrum!.scale * 1.2)), rate: 0.35 };
+    const dart = name === 'dart' ? artTexture(this.scene, 'kage', 'dart') : null;
+    if (dart) return { g, spin: this.scene.add.image(0, 0, dart).setScale(artScale(RIGS.kage!.scale * 1.2)), rate: 0.9 };
+    const bomb = nade ? artTexture(this.scene, 'rex', 'grenade') : null;
+    if (bomb) return { g, spin: this.scene.add.image(0, 0, bomb).setScale(artScale(RIGS.rex!.scale * 1.3)), rate: 0.5 };
+    const spin = this.scene.add.graphics();
     if (nade) {
       // Olive grenade with a pin and a hot spot.
       spin.fillStyle(0x4d5d2a, 1).fillCircle(0, 0, r);
@@ -53,6 +78,74 @@ export class ProjectileLayer {
     return { g, spin, rate: rock ? 0.35 : nade ? 0.5 : 0.9 };
   }
 
+  /** Shots with a picture, drawn along the flight line; null = painted by code. */
+  private createArrow(p: ProjectileLike, snap: Snapshot): { g: Phaser.GameObjects.Graphics; spin: Phaser.GameObjects.Image } | null {
+    const shot = p.fx.startsWith('basic_')
+      ? BASIC_ART[snap.heroes.find((h) => h.id === p.ownerId)?.defId ?? '']
+      : SKILL_ART[projectileFxName(p.fx)];
+    const art = shot && artTexture(this.scene, shot.hero, shot.file);
+    if (!art) return null;
+    const dx = Math.cos(p.angle);
+    const dy = Math.sin(p.angle);
+    const g = this.scene.add.graphics();
+    g.fillStyle(0x000000, 0.3).fillEllipse(0, 0, 14, 5);
+    if (projectileFxName(p.fx) === 'sonicBullet') {
+      this.paintBulletFire(g, p.angle, this.scene.time.now);
+      return { g, spin: this.scene.add.image(0, 0, art).setScale(artScale(RIGS[shot.hero]!.scale * shot.size)) };
+    }
+    const tail = p.fx.startsWith('basic_') ? 38 : 70;
+    g.lineStyle(3, teamColor(p.team), 0.35).lineBetween(-dx * tail, -FLY_H - dy * tail, -dx * 12, -FLY_H - dy * 12);
+    return { g, spin: this.scene.add.image(0, 0, art).setScale(artScale(RIGS[shot.hero]!.scale * shot.size)) };
+  }
+
+  /** Rex 3: fire burning along the flight line, redrawn every frame. Square pixels like the drawn art. */
+  private paintBulletFire(g: Phaser.GameObjects.Graphics, angle: number, now: number): void {
+    const dx = Math.cos(angle);
+    const dy = Math.sin(angle);
+    const px = 3;
+    const tick = Math.floor(now / 45);
+    const rnd = (i: number, s: number): number => {
+      const v = Math.sin(i * 127.1 + s * 311.7 + tick * 74.7) * 43758.5453;
+      return v - Math.floor(v);
+    };
+    const dot = (along: number, across: number, size: number, color: number, alpha: number): void => {
+      const x = Math.round((dx * along - dy * across) / px) * px;
+      const y = Math.round((dy * along + dx * across) / px) * px;
+      g.fillStyle(color, alpha).fillRect(x - size / 2, y - FLY_H - size / 2, size, size);
+    };
+    g.clear();
+    g.fillStyle(0x000000, 0.3).fillEllipse(0, 0, 20, 7);
+    // Outer flames first, the hot core on top.
+    for (const [color, length, half, n, alpha] of [
+      [0x57534e, 250, 9, 16, 0.35], [0xb91c1c, 210, 11, 34, 0.8], [0xf97316, 170, 9, 36, 0.95], [0xfbbf24, 120, 6, 30, 1], [0xfff3b8, 70, 3, 18, 1],
+    ] as const) {
+      for (let i = 0; i < n; i++) {
+        const t = (i + rnd(i, color % 97)) / n;
+        const spread = half * (1 - t * 0.75);
+        dot(12 - t * length, (rnd(i, color % 89) * 2 - 1) * spread, t < 0.45 ? px * 2 : px, color, alpha * (1 - t * 0.5));
+      }
+    }
+    // Flames licking round the tip.
+    for (const s of [-1, 1]) for (let i = 0; i < 5; i++) dot(16 - i * 5, s * (6 + i * 1.2 + rnd(i, s + 5) * 3), px, i < 2 ? 0xfbbf24 : 0xf97316, 0.95);
+  }
+
+  /** Drawn minion and tower bolts: shadow and a short trail in `g`, the picture on top. */
+  private createBolt(p: ProjectileLike): { g: Phaser.GameObjects.Graphics; spin: Phaser.GameObjects.Image } | null {
+    if (p.fx !== 'minion_ranged' && p.fx !== 'tower') return null;
+    const tower = p.fx === 'tower';
+    const tex = envTexture(this.scene, `${tower ? 'tower_bolt' : 'bolt'}_${p.team === 'red' ? 'red' : 'blue'}`);
+    if (!tex) return null;
+    const g = this.scene.add.graphics();
+    const col = teamColor(p.team);
+    const dx = Math.cos(p.angle);
+    const dy = Math.sin(p.angle);
+    const r = tower ? 11 : 4;
+    g.fillStyle(0x000000, 0.3).fillEllipse(0, 0, r * 2, r);
+    for (let i = tower ? 7 : 3; i >= 1; i--) g.fillStyle(col, 0.3 - i * 0.03).fillCircle(-dx * i * r * 0.9, -FLY_H - dy * i * r * 0.9, r * (1 - i * 0.1));
+    if (tower) g.fillStyle(col, 0.25).fillCircle(0, -FLY_H, r * 1.9);
+    return { g, spin: this.scene.add.image(0, 0, tex).setScale(envScale * (tower ? 1.4 : 1)) };
+  }
+
   private create(p: ProjectileLike): Phaser.GameObjects.Graphics {
     const g = this.scene.add.graphics();
     if (p.fx === 'minion_ranged') {
@@ -64,7 +157,7 @@ export class ProjectileLayer {
       return g;
     }
     const named = projectileFxName(p.fx);
-    if (named === 'iceArrow' || named === 'javelin' || named === 'machineGun' || named === 'sacredArrow' || named === 'fireball' || named === 'grappleHook') {
+    if (named === 'iceArrow' || named === 'javelin' || named === 'sacredArrow' || named === 'fireball' || named === 'grappleHook') {
       this.paintBolt(g, p, named);
       return g;
     }
@@ -92,8 +185,8 @@ export class ProjectileLayer {
     return g;
   }
 
-  /** Oriented bolts: ice shard, javelin, machine-gun tracer. Drawn pointing along p.angle (g itself is not rotated). */
-  private paintBolt(g: Phaser.GameObjects.Graphics, p: ProjectileLike, name: 'iceArrow' | 'javelin' | 'machineGun' | 'sacredArrow' | 'fireball' | 'grappleHook'): void {
+  /** Oriented bolts: ice shard, javelin... Drawn pointing along p.angle (g itself is not rotated). */
+  private paintBolt(g: Phaser.GameObjects.Graphics, p: ProjectileLike, name: 'iceArrow' | 'javelin' | 'sacredArrow' | 'fireball' | 'grappleHook'): void {
     const dx = Math.cos(p.angle);
     const dy = Math.sin(p.angle);
     const nx = -dy;
@@ -124,10 +217,6 @@ export class ProjectileLayer {
       g.fillStyle(0xe2e8f0, 1).fillPoints([at(14, -12), at(34, -3), at(16, -2)], true).fillPoints([at(14, 12), at(34, 3), at(16, 2)], true);
       g.lineStyle(2, 0x0f172a, 1).strokePoints([at(14, -12), at(34, -3), at(16, -2)], true).strokePoints([at(14, 12), at(34, 3), at(16, 2)], true);
       g.fillStyle(0x22d3ee, 1).fillCircle(0, -FLY_H, 3);
-    } else if (name === 'machineGun') {
-      g.lineStyle(3, 0xfbbf24, 0.5).lineBetween(-dx * 18, -FLY_H - dy * 18, 0, -FLY_H);
-      g.lineStyle(2, 0xffffff, 1).lineBetween(-dx * 8, -FLY_H - dy * 8, dx * 4, -FLY_H + dy * 4);
-      g.fillStyle(0xfde047, 1).fillCircle(dx * 4, -FLY_H + dy * 4, 2.5);
     } else if (name === 'javelin') {
       g.lineStyle(5, 0x92400e, 1).lineBetween(-dx * 30, -FLY_H - dy * 30, dx * 20, -FLY_H + dy * 20);
       g.fillStyle(0xe5e7eb, 1).fillPoints([at(18, -7), at(36, 0), at(18, 7)], true);
@@ -199,15 +288,18 @@ export class ProjectileLayer {
       let it = this.items.get(p.id);
       if (!it) {
         const name = projectileFxName(p.fx);
+        let arrow: ReturnType<ProjectileLayer['createArrow']> = null;
         if (name === 'rockThrow' || name === 'dart' || name === 'grenade') {
           const sp = this.createSpinner(p, name);
           it = { g: sp.g, spin: sp.spin, rate: sp.rate, seen: true };
+        } else if ((arrow = this.createBolt(p) ?? this.createArrow(p, snap))) {
+          it = { ...arrow, rate: 0, seen: true };
         } else {
           it = { g: this.create(p), spin: null, rate: 0, seen: true };
-          if (name === 'grappleHook') {
-            it.chain = this.scene.add.graphics();
-            it.ownerId = p.ownerId;
-          }
+        }
+        if (name === 'grappleHook') {
+          it.chain = this.scene.add.graphics();
+          it.ownerId = p.ownerId;
         }
         this.items.set(p.id, it);
       }
@@ -215,8 +307,9 @@ export class ProjectileLayer {
       const y = Math.round(p.y);
       const d = tallDepth(y) + (p.fx === 'tower' ? 400 : 0);
       it.g.setPosition(Math.round(p.x), y).setDepth(d);
+      if (projectileFxName(p.fx) === 'sonicBullet' && it.spin) this.paintBulletFire(it.g, p.angle, this.scene.time.now);
       if (it.chain) this.drawChain(it.chain, snap, it.ownerId ?? '', p.x, p.y, d);
-      if (it.spin) it.spin.setPosition(Math.round(p.x), y - FLY_H).setDepth(d + 0.1).setRotation(this.scene.time.now * 0.001 * it.rate * 20);
+      if (it.spin) it.spin.setPosition(Math.round(p.x), y - FLY_H).setDepth(d + 0.1).setRotation(it.rate ? this.scene.time.now * 0.001 * it.rate * 20 : p.angle);
     }
     for (const [id, it] of this.items) {
       if (!it.seen) {

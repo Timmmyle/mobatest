@@ -250,11 +250,17 @@ describe('5v5 bots on the rift', () => {
     const junglers = bots.filter((b) => b.role === 'jungle');
     expect(junglers).toHaveLength(2);
     for (const j of junglers) expect(j.stats.camps, j.heroId).toBeGreaterThanOrEqual(3);
-    // every laner left the fountain
-    for (const b of bots) {
-      const h = w.heroes.get(b.heroId)!;
-      const f = RIFT_MAP.bases[h.team].fountain;
-      expect(h.dead || Math.hypot(h.x - f.x, h.y - f.y) > FOUNTAIN_RADIUS || b.mode === 'retreat', b.heroId).toBe(true);
+    // nobody stays at the fountain: a bot that is there right now (healed, respawned) walks out within 15 s
+    const waiting = new Set(bots.map((b) => b.heroId));
+    for (let t = 0; t < sec(15) && waiting.size > 0; t++) {
+      for (const id of waiting) {
+        const h = w.heroes.get(id)!;
+        const f = RIFT_MAP.bases[h.team].fountain;
+        if (h.dead || Math.hypot(h.x - f.x, h.y - f.y) > FOUNTAIN_RADIUS) waiting.delete(id);
+      }
+      w.step();
+      w.drainEvents();
     }
+    expect([...waiting]).toEqual([]);
   });
 });

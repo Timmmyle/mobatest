@@ -1,4 +1,5 @@
 export * from './World';
+export * from './practice';
 export * from './types';
 export * from './rng';
 export * from './maps';

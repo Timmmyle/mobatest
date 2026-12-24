@@ -25,13 +25,13 @@ export function teamColor(team: Team | 'neutral'): number {
   return team === 'neutral' ? NEUTRAL_COLOR : TEAM_COLOR[team];
 }
 
-/** Tile colors by TileChar; two shades for a cheap checker texture. */
-export const TILE_COLORS: Record<string, readonly [string, string]> = {
-  '#': ['#2b2b33', '#33333d'], // wall
-  '.': ['#a8946a', '#b09c72'], // lane / base floor
-  ',': ['#3f7d3a', '#468540'], // jungle grass
-  '"': ['#1f5a2a', '#256530'], // bush
-  '~': ['#3b6ea8', '#4177b3'], // river
+/** Tile colors by TileChar; minimap, and under the drawn tiles. */
+export const TILE_COLORS: Record<string, string> = {
+  '#': '#4a413a', // wall
+  '.': '#a18a60', // lane / base floor
+  ',': '#426631', // jungle grass
+  '"': '#24381f', // bush
+  '~': '#3a657e', // river
 };
 
 /** Multiply an 0xRRGGBB color by f (f<1 darker, f>1 lighter, clamped). */

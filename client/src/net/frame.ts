@@ -12,6 +12,7 @@ export interface ServerFrame {
   winner: Team | '';
   mapId: string;
   hostId?: string;
+  practice?: Snapshot['practice'];
   heroes: HeroFrame[];
   units: EntityView[];
   zones: ZoneView[];
@@ -109,6 +110,9 @@ export interface StateLike {
   winner: string;
   mapId?: string;
   hostId?: string;
+  practice?: boolean;
+  practiceFight?: boolean;
+  practiceMinions?: boolean;
   heroes?: Iter<HeroLike>;
   units?: Iter<UnitLike>;
   zones?: Iter<ZoneLike>;
@@ -264,6 +268,7 @@ export function extractFrame(state: StateLike, localSessionId: string): ServerFr
     winner: (state.winner || '') as Team | '',
     mapId: state.mapId ?? '',
     hostId: state.hostId ?? '',
+    ...(state.practice ? { practice: { fight: !!state.practiceFight, minions: !!state.practiceMinions } } : {}),
     heroes,
     units,
     zones,

@@ -138,13 +138,14 @@ export function allyBuffRadius(skill: SkillDef): number {
 }
 
 export type ChannelPreview =
-  | { kind: 'beam'; length: number; width: number; durationMs: number }
+  /** `shot`: ends in one projectile from the weapon, not in a beam of light. */
+  | { kind: 'beam'; length: number; width: number; durationMs: number; shot?: true }
   | { kind: 'sustain'; durationMs: number }
   | { kind: 'none' };
 
 /**
- * What a channel should show while it runs: a growing charge + aim beam when it ends in a line (Lumen 3),
- * a sustained firing ring when it shoots while channelling (Rex 3).
+ * What a channel should show while it runs: a growing charge + aim beam when it ends in a line (Lumen 3) or one
+ * long shot (Rex 3), a sustained firing ring when it shoots while channelling.
  */
 export function channelPreview(skill: SkillDef | undefined): ChannelPreview {
   if (!skill) return { kind: 'none' };
@@ -152,11 +153,12 @@ export function channelPreview(skill: SkillDef | undefined): ChannelPreview {
   walkTree(skill.actions, (n) => {
     if (n.kind !== 'channel' || out.kind !== 'none') return;
     const dur = Number(n.durationMs ?? 0);
-    let line: { length: number; width: number } | null = null;
+    let line: { length: number; width: number; shot?: true } | null = null;
     walkTree(n.onComplete, (m) => {
       if (m.kind === 'line' && !line) line = { length: Number(m.length ?? 0), width: Number(m.width ?? 0) };
+      if (m.kind === 'projectile' && !line) line = { length: Number(m.range ?? 0), width: Number(m.radius ?? 0) * 2, shot: true };
     });
-    out = line ? { kind: 'beam', ...(line as { length: number; width: number }), durationMs: dur } : { kind: 'sustain', durationMs: dur };
+    out = line ? { kind: 'beam', ...(line as { length: number; width: number; shot?: true }), durationMs: dur } : { kind: 'sustain', durationMs: dur };
   });
   return out;
 }

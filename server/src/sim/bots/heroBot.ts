@@ -79,7 +79,7 @@ import {
   BOT_RECALL_SAFE_RADIUS,
   BOT_SHOP_INTERVAL_MS,
   BOT_UPGRADE_RATIO,
-  BOT_CHANNEL_AIM_RANGE,
+  BOT_CHANNEL_AIM_RANGE, BOT_CHANNEL_CAST_RANGE,
   BOT_BOSS_ALLIES,
   BOT_BOSS_ALLY_RADIUS,
   BOT_BOSS_LEVEL,
@@ -182,6 +182,7 @@ export function skillPlan(skill: SkillDef): SkillPlan {
   }
   const offensive = hitsEnemies(skill.actions);
   let range = skill.castRange;
+  if (skill.actions.some((a) => a.kind === 'channel')) range = Math.min(range, BOT_CHANNEL_CAST_RANGE);
   if (skill.targeting === 'self') range = selfArea(skill.actions) || 200;
   let kinds: readonly string[] | undefined;
   if (skill.targeting === 'unit') {
@@ -318,7 +319,7 @@ export class HeroBot {
       this.stats.retreats++;
     } else if (this.mode === 'retreat' && hpPct >= BOT_RESUME_HP) this.mode = 'lane';
 
-    // channel with live aim (Rex 3): stand still and keep the cursor on the nearest enemy hero.
+    // channel with live aim (Rex 3, Lumen 3): stand still and keep the cursor on the nearest enemy hero.
     // A retreating bot walks away instead when the channel can be cancelled by moving.
     const ch = hero.channel;
     if (ch && ch.action.aim === 'live' && !(this.mode === 'retreat' && (ch.action.interruptedBy ?? ['cc']).includes('move'))) {
@@ -1011,7 +1012,8 @@ export class HeroBot {
           this.cast(hero, slot, chaser);
           break;
         }
-        if (plan.mobility === 'toward' && !plan.offensive && skill.targeting !== 'unit') {
+        // A damaging dash is an escape too, unless it is the ult.
+        if (plan.mobility === 'toward' && (!plan.offensive || slot !== 3) && skill.targeting !== 'unit') {
           this.cast(hero, slot, home);
           break;
         }
