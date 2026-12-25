@@ -1,5 +1,9 @@
+import { inject } from '@vercel/analytics';
 import { hideLanding, showLanding } from './landing';
 import { shouldShowLanding } from './scenes/launch';
+
+// Vercel Web Analytics (page views). Only in the built site: local play must not count as visits.
+if (import.meta.env.PROD) inject({ mode: 'production' });
 
 // Phaser and the game scenes are a separate chunk: the landing page shows first, the game loads on "Chơi ngay".
 const loadGame = () => import('./game');

@@ -1,7 +1,8 @@
 /*
- * Builds the 60 s vertical (1080x1920) "new skins" video: Gorrum, Aldric, Kage (card, movement, 3 skills, combat).
- *   node tools/video/skins.mjs --ffmpeg <ffmpeg.exe> --src <folder with recordings> [--only 3,4] [--jobs 3]
- * Output: marketing/rift-clash-skins.mp4. Segments are cached in marketing/.work-skins.
+ * Builds a 60 s vertical (1080x1920) "new skins" video: three heroes, each with card, movement, 3 skills, combat.
+ * Part 1: Gorrum, Aldric, Kage. Part 2: Pyra, Elara, ATLAS-7.
+ *   node tools/video/skins.mjs --ffmpeg <ffmpeg.exe> --src <folder with recordings> [--part 2] [--only 3,4] [--jobs 3]
+ * Output: marketing/rift-clash-skins.mp4 (part 2: -skins-2.mp4). Segments are cached in marketing/.work-skins[-2].
  * All crops stay inside y 132..980 of the recording: no browser tabs, no HUD. Recording audio is never used.
  */
 import { spawn } from 'node:child_process';
@@ -15,7 +16,9 @@ const ONLY = arg('only', '').split(',').filter(Boolean).map(Number);
 const JOBS = Number(arg('jobs', 3));
 const ROOT = resolve(import.meta.dirname, '../..');
 const OUT = join(ROOT, 'marketing');
-const WORK = join(OUT, '.work-skins');
+const PART = Number(arg('part', 1));
+const SUFFIX = PART === 1 ? '' : `-${PART}`;
+const WORK = join(OUT, `.work-skins${SUFFIX}`);
 const URL_TEXT = arg('url', 'rift-class.vercel.app');
 
 /** Colours are ASS &HBBGGRR. cell = front view inside preview.png; scale = integer upscale so pixels stay crisp. */
@@ -23,12 +26,17 @@ const HEROES = {
   gorrum: { file: '2026-12-24 12-55-14.mp4', name: 'GORRUM', title: 'Golem đá', color: '&H0036A5FF', cell: '512:512:0:0', scale: 2 },
   aldric: { file: '2026-12-24 12-54-07.mp4', name: 'ALDRIC', title: 'Hiệp sĩ thánh', color: '&H004CC9F2', cell: '512:512:0:0', scale: 3 },
   kage: { file: '2026-12-24 13-19-27.mp4', name: 'KAGE', title: 'Ninja bóng đêm', color: '&H00B4D42D', cell: '288:336:0:0', scale: 4 },
+  pyra: { file: '2026-12-24 13-20-49.mp4', name: 'PYRA', title: 'Hỏa pháp sư', color: '&H00268CFF', cell: '288:336:0:0', scale: 4 },
+  elara: { file: '2026-12-24 13-21-58.mp4', name: 'ELARA', title: 'Cung thủ elf', color: '&H006BD96B', cell: '288:336:0:0', scale: 4 },
+  atlas7: { file: '2026-12-25 09-41-24.mp4', name: 'ATLAS-7', title: 'Robot hộ vệ', color: '&H00F0DC5A', cell: '512:512:0:0', scale: 3 },
 };
+/** Heroes of the line-up shots: left, centre (behind), right, each with its integer pixel scale. */
+const LINE = PART === 1 ? [['kage', 2], ['gorrum', 1.5], ['aldric', 1.5]] : [['pyra', 2], ['atlas7', 1.5], ['elara', 2]];
 
 /** Game crop [width, centre x, centre y] in recording pixels; height is width * 1.25. */
 const WIDE = [640, 1280, 570];
 /** [hero, start s, duration s, crop, small caption, big caption]. Durations are multiples of 0.5 s (120 BPM beats). */
-const SHOTS = [
+const PART_1 = [
   ['gorrum', 30.2, 1, WIDE, '', 'SKIN MỚI'], ['aldric', 29.9, 1, WIDE, '', 'SKIN MỚI'], ['kage', 14.6, 1, WIDE, '', 'SKIN MỚI'],
   ['lineup', 0, 2],
   ['gorrum', 7, 2, 'card'],
@@ -51,6 +59,30 @@ const SHOTS = [
   ['kage', 18, 3.5, [420, 1310, 590], '', 'COMBAT'], ['kage', 21.5, 1, [420, 1310, 590], '', 'HẠ GỤC!'],
   ['end', 0, 5.5],
 ];
+const PART_2 = [
+  ['pyra', 15.6, 1, [640, 1420, 560], '', 'SKIN MỚI'], ['elara', 7.2, 1, [640, 1360, 560], '', 'SKIN MỚI'], ['atlas7', 25.5, 1, WIDE, '', 'SKIN MỚI'],
+  ['lineup', 0, 2],
+  ['pyra', 3, 2, 'card'],
+  ['pyra', 2, 3.5, [420, 1280, 590], '', 'DI CHUYỂN'],
+  ['pyra', 6.7, 2, [640, 1420, 560], 'CHIÊU 1', 'CẦU LỬA'],
+  ['pyra', 8.3, 2, [640, 1420, 560], 'CHIÊU 2', 'TƯỜNG LỬA'],
+  ['pyra', 14.7, 2.5, [640, 1420, 560], 'CHIÊU 3', 'THIÊN THẠCH'],
+  ['pyra', 10.3, 3.5, [560, 1410, 560], '', 'COMBAT'], ['pyra', 17.7, 1, [520, 1400, 576], '', 'HẠ GỤC!'],
+  ['elara', 2, 2, 'card'],
+  ['elara', 0.8, 3.5, [420, 1280, 590], '', 'DI CHUYỂN'],
+  ['elara', 6.6, 2, [640, 1360, 560], 'CHIÊU 1', 'MƯA TÊN'],
+  ['elara', 8.3, 2, WIDE, 'CHIÊU 2', 'NHẢY LÙI'],
+  ['elara', 11, 2.5, [640, 1470, 560], 'CHIÊU 3', 'TÊN RỪNG THIÊNG'],
+  ['elara', 14, 3.5, [640, 1450, 560], '', 'COMBAT'], ['elara', 19.2, 1, [560, 1420, 602], '', 'HẠ GỤC!'],
+  ['atlas7', 16, 2, 'card'],
+  ['atlas7', 15, 3.5, [420, 1280, 590], '', 'DI CHUYỂN'],
+  ['atlas7', 20.7, 2, [640, 1360, 560], 'CHIÊU 1', 'MÓC KÉO'],
+  ['atlas7', 22.6, 2, [520, 1290, 560], 'CHIÊU 2', 'LÁ CHẮN NĂNG LƯỢNG'],
+  ['atlas7', 25.2, 2.5, WIDE, 'CHIÊU 3', 'ÉP XUNG'],
+  ['atlas7', 27.7, 3.5, [480, 1285, 620], '', 'COMBAT'], ['atlas7', 33.6, 1, [480, 1285, 620], '', 'HẠ GỤC!'],
+  ['end', 0, 5.5],
+];
+const SHOTS = PART === 1 ? PART_1 : PART_2;
 
 let at = 0;
 const TIMELINE = SHOTS.map(([hero, start, dur, crop, small, big]) => { const s = { hero, start, dur, crop, small, big, at }; at += dur; return s; });
@@ -66,7 +98,7 @@ function writeCaptions() {
   const line = (from, to, st, x, y, text, fx = '\\fscx135\\fscy135\\t(0,130,\\fscx100\\fscy100)') => `Dialogue: 0,${stamp(from)},${stamp(to)},${st},,0,0,0,,{\\pos(${x},${y})${fx}}${text}`;
   const rows = [
     line(LINEUP, LINEUP + 2, 'Big', 540, 330, '3 TƯỚNG'),
-    line(LINEUP + 0.5, LINEUP + 2, 'Cap', 540, 480, 'DIỆN MẠO MỚI'),
+    line(LINEUP + 0.5, LINEUP + 2, 'Cap', 540, 480, PART === 1 ? 'DIỆN MẠO MỚI' : `DIỆN MẠO MỚI - P${PART}`),
     line(END, TOTAL, 'Title', 540, 330, 'RIFT CLASH'),
     line(END + 0.5, TOTAL, 'Cap', 540, 1220, 'BẠN CHỌN AI?'),
     line(END + 1.5, TOTAL, 'Url', 540, 1330, URL_TEXT),
@@ -81,7 +113,7 @@ function writeCaptions() {
     }
     const repeats = TIMELINE[TIMELINE.indexOf(s) - 1]?.big === s.big; // same caption as the previous shot: no second pop
     if (s.small) rows.push(line(s.at, to, 'Step', 540, 105, `{${c}}${s.small}`, ''));
-    rows.push(line(s.at, to, s.small ? 'Cap' : 'Big', 540, s.small ? 205 : 180, s.big, repeats ? '' : undefined));
+    rows.push(line(s.at, to, s.small ? 'Cap' : 'Big', 540, s.small ? 205 : 180, s.big.length > 16 ? `{\\fs72}${s.big}` : s.big, repeats ? '' : undefined));
     if (s.at > LINEUP) rows.push(line(s.at, to, 'Tag', 540, 1705, `{${c}}${h.name}`, ''));
   }
   const styles = [style('Big', 130, '&H00FFFFFF'), style('Cap', 88, '&H00FFFFFF'), style('Step', 60, '&H00FFFFFF'), style('Name', 210, '&H00FFFFFF'),
@@ -152,7 +184,7 @@ function sprite(hero, i, shieldInput, scale, out) {
 }
 /** Sprite centred on (x, y), rising in at `delay` and then bobbing slightly. */
 const place = (x, y, delay) => `overlay=x=${x}-w/2:y='${y}-h/2+if(lt(t,${delay}),2000,900*exp(-(t-${delay})*16))+10*sin(t*6)':eval=frame:format=auto`;
-const preview = (hero) => join(ROOT, 'art', hero, 'preview.png');
+const preview = (hero) => join(ROOT, 'art', hero, hero === 'atlas7' ? 'preview_front.png' : 'preview.png');
 const SHIELD = join(ROOT, 'client/public/heroes/aldric/parts/shield.png');
 
 function build(s) {
@@ -160,9 +192,10 @@ function build(s) {
   const flash = 'fade=t=in:st=0:d=0.1:color=white';
   if (s.hero === 'lineup' || s.hero === 'end') {
     const y = s.hero === 'end' ? 760 : 1020, f = join(SRC, HEROES.gorrum.file);
-    return [['-ss', '9', '-t', String(s.dur), '-i', f, ...still(preview('kage'), s.dur), ...still(preview('gorrum'), s.dur), ...still(preview('aldric'), s.dur), ...still(SHIELD, s.dur)],
-      `[0:v]fps=60,${BG(-0.3)}[bg];${sprite('kage', 1, 0, 2, 'k')};${sprite('gorrum', 2, 0, 1.5, 'g')};${sprite('aldric', 3, 4, 1.5, 'a')};`
-      + `[bg][g]${place(540, y - 40, 0)}[x];[x][k]${place(205, y + 60, 0.25)}[z];[z][a]${place(875, y + 60, 0.5)},${flash},${caps}`];
+    const [left, mid, right] = LINE;
+    return [['-ss', '9', '-t', String(s.dur), '-i', join(SRC, HEROES[PART === 1 ? 'gorrum' : 'pyra'].file), ...LINE.flatMap(([hero]) => still(preview(hero), s.dur)), ...still(SHIELD, s.dur)],
+      `[0:v]fps=60,${BG(-0.3)}[bg];${sprite(left[0], 1, 4, left[1], 'l')};${sprite(mid[0], 2, 4, mid[1], 'm')};${sprite(right[0], 3, 4, right[1], 'r')};`
+      + `[bg][m]${place(540, y - 40, 0)}[x];[x][l]${place(205, y + 60, 0.25)}[z];[z][r]${place(875, y + 60, 0.5)},${flash},${caps}`];
   }
   const h = HEROES[s.hero], input = ['-ss', String(s.start), '-t', String(s.dur), '-i', join(SRC, h.file)];
   if (s.crop === 'card') {
@@ -189,5 +222,5 @@ const next = async () => {
 };
 await Promise.all(Array.from({ length: JOBS }, next));
 writeFileSync(join(WORK, 'list.txt'), TIMELINE.map((_, i) => `file '${seg(i)}'`).join('\n'));
-await run(['-f', 'concat', '-safe', '0', '-i', 'list.txt', '-i', 'music.wav', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-ar', '48000', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', String(TOTAL), '../rift-clash-skins.mp4']);
+await run(['-f', 'concat', '-safe', '0', '-i', 'list.txt', '-i', 'music.wav', '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-ar', '48000', '-ac', '2', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-t', String(TOTAL), `../rift-clash-skins${SUFFIX}.mp4`]);
 console.log(`done: ${TOTAL}s; shots at ${TIMELINE.map((s, i) => `${i}:${s.at}`).join(' ')}`);
